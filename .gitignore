@@ -6,3 +6,4 @@ transcript.txt
 asks.txt
 Meetings/
 .DS_Store
+dist/

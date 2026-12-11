@@ -1,0 +1,6 @@
+Okay, let's get started with the quarterly planning review. [[slnc 2500]]
+I think the main risk is the database migration, because it touches every service. [[slnc 3000]]
+Can we move the launch to the second week of March? [[slnc 2000]]
+Yes. [[slnc 2500]]
+Hey Otto, what did we decide about the billing integration last week? [[slnc 3000]]
+Let me think about that for a second, [[slnc 800]] and then I'll send a summary to Priya by Friday. [[slnc 3000]]
