@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+*.wav
+*.m4a
+transcript.txt
+asks.txt
+Meetings/
+.DS_Store
