@@ -41,7 +41,8 @@ actor Listener {
     private let vad: VadManager
     private let eou: StreamingEouAsrManager
     private let asr: AsrManager?
-    private let writer: TranscriptWriter
+    private let sink: TranscriptSink
+    private let source: LineSource
 
     private var vadState: VadStreamState
     private var vadPending: [Float] = []
@@ -53,18 +54,23 @@ actor Listener {
     private var silentSamples = 0
 
     private(set) var latencies: [Double] = []
+    var speaker: String { options.speaker }
 
     private var meterSamples = 0
     private var meterSquares: Double = 0
     private var meterPeak: Float = 0
     private var meterMaxProb: Float = 0
 
-    init(options: ListenOptions, vad: VadManager, eou: StreamingEouAsrManager, asr: AsrManager?) async throws {
+    init(
+        options: ListenOptions, source: LineSource, vad: VadManager, eou: StreamingEouAsrManager, asr: AsrManager?,
+        sink: TranscriptSink
+    ) async throws {
         self.options = options
         self.vad = vad
         self.eou = eou
         self.asr = asr
-        self.writer = try TranscriptWriter(url: options.output)
+        self.sink = sink
+        self.source = source
         self.vadState = await vad.makeStreamState()
     }
 
@@ -91,6 +97,7 @@ actor Listener {
         let result = try await vad.processStreamingChunk(chunk, state: vadState, config: .default)
         vadState = result.state
         let voiced = result.probability >= options.vadThreshold
+        if voiced, source == .call { await sink.callVoiced(at: arrival) }
         if options.meter { meter(chunk, probability: result.probability) }
 
         guard utterance != nil else {
@@ -138,8 +145,8 @@ actor Listener {
         guard meterSamples >= sampleRate else { return }
         let rms = (meterSquares / Double(meterSamples)).squareRoot()
         report(String(
-            format: "  [meter rms %.1f dBFS, peak %.1f dBFS, max vad %.2f%@]",
-            20 * log10(max(rms, 1e-9)), 20 * log10(Double(max(meterPeak, 1e-9))), meterMaxProb,
+            format: "  [%@ meter rms %.1f dBFS, peak %.1f dBFS, max vad %.2f%@]",
+            options.speaker, 20 * log10(max(rms, 1e-9)), 20 * log10(Double(max(meterPeak, 1e-9))), meterMaxProb,
             utterance == nil ? "" : ", in utterance"))
         meterSamples = 0
         meterSquares = 0
@@ -170,13 +177,15 @@ actor Listener {
 
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            report(String(format: "  (dropped empty %.1fs utterance, end=%@)", Double(samples.count) / 16_000, reason.rawValue))
+            report(String(
+                format: "  (%@: dropped empty %.1fs utterance, end=%@)", options.speaker, Double(samples.count) / 16_000,
+                reason.rawValue))
             return
         }
-        try writer.write(time: utteranceStart, speaker: options.speaker, text: text)
+        try await sink.line(source: source, start: utteranceStart, end: lastVoicedArrival, speaker: options.speaker, text: text)
         let latency = Date().timeIntervalSince(lastVoicedArrival)
         if reason != .stop { latencies.append(latency) }
-        report(String(format: "  (latency %.2fs, end=%@, asr %.0fms)", latency, reason.rawValue, asrSeconds * 1000))
+        report(String(format: "  (%@ latency %.2fs, end=%@, asr %.0fms)", options.speaker, latency, reason.rawValue, asrSeconds * 1000))
     }
 }
 
@@ -193,10 +202,12 @@ private func makeBuffer(_ samples: [Float]) throws -> AVAudioPCMBuffer {
     return buffer
 }
 
-/// Appends `[HH:MM:SS] Speaker: text` lines; each write goes straight to the file.
-final class TranscriptWriter {
+/// Appends `[HH:MM:SS] Speaker: text` lines; each write goes straight to the file. Shared by the mic and call
+/// pipelines, so writes are serialized.
+final class TranscriptWriter: @unchecked Sendable {
     private let handle: FileHandle
     private let formatter: DateFormatter
+    private let lock = NSLock()
 
     init(url: URL) throws {
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -209,6 +220,8 @@ final class TranscriptWriter {
     }
 
     func write(time: Date, speaker: String, text: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
         let line = "[\(formatter.string(from: time))] \(speaker): \(text)\n"
         try handle.write(contentsOf: Data(line.utf8))
         FileHandle.standardOutput.write(Data(line.utf8))

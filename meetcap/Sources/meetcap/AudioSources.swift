@@ -45,7 +45,7 @@ final class MicCapture {
 
         let (stream, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
         self.continuation = continuation
-        let resampler = try StreamResampler(inputRate: inFormat.sampleRate, channel: channel - 1, meter: meter)
+        let resampler = try StreamResampler(inputRate: inFormat.sampleRate, channel: channel - 1, meter: meter, label: "mic")
 
         // ~100 ms buffers; the tap runs on an audio thread, so only convert and hand off here.
         let bufferSize = AVAudioFrameCount(inFormat.sampleRate / 10)
@@ -74,18 +74,19 @@ final class MicCapture {
     }
 }
 
-/// Takes one channel of the input and resamples it to 16 kHz, keeping converter state across buffers so
+/// Takes one channel of the input (or the average of all channels when `channel` is nil) and resamples it to 16 kHz, keeping converter state across buffers so
 /// there are no clicks at buffer edges. Used only from the single audio tap thread.
-private final class StreamResampler: @unchecked Sendable {
+final class StreamResampler: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let monoFormat: AVAudioFormat
     private let outFormat: AVAudioFormat
-    private let channel: Int
+    private let channel: Int?
     private let meter: Bool
+    private let label: String
     private var peaks: [Float] = []
     private var meterFrames = 0
 
-    init(inputRate: Double, channel: Int, meter: Bool) throws {
+    init(inputRate: Double, channel: Int?, meter: Bool, label: String) throws {
         monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: 1, interleaved: false)!
         outFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate), channels: 1, interleaved: false)!
@@ -95,21 +96,31 @@ private final class StreamResampler: @unchecked Sendable {
         self.converter = converter
         self.channel = channel
         self.meter = meter
+        self.label = label
     }
 
     func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
-        guard let data = buffer.floatChannelData, Int(buffer.format.channelCount) > channel else { return [] }
+        let channels = Int(buffer.format.channelCount)
+        guard let data = buffer.floatChannelData, channels > (channel ?? 0) else { return [] }
         let frames = Int(buffer.frameLength)
-        if meter { measure(data, channels: Int(buffer.format.channelCount), frames: frames, rate: buffer.format.sampleRate) }
+        let interleaved = buffer.format.isInterleaved
+        let sample = { (c: Int, i: Int) in interleaved ? data[0][i * channels + c] : data[c][i] }
+        if meter { measure(sample, channels: channels, frames: frames, rate: buffer.format.sampleRate) }
 
         guard let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength) else { return [] }
         mono.frameLength = buffer.frameLength
         // Non-interleaved float input gives one pointer per channel; interleaved gives one strided pointer.
-        if buffer.format.isInterleaved {
-            let stride = Int(buffer.format.channelCount)
-            for i in 0..<frames { mono.floatChannelData![0][i] = data[0][i * stride + channel] }
+        let out0 = mono.floatChannelData![0]
+        if let channel {
+            if interleaved { for i in 0..<frames { out0[i] = sample(channel, i) } }
+            else { out0.update(from: data[channel], count: frames) }
         } else {
-            mono.floatChannelData![0].update(from: data[channel], count: frames)
+            let scale = 1 / Float(channels)
+            for i in 0..<frames {
+                var sum: Float = 0
+                for c in 0..<channels { sum += sample(c, i) }
+                out0[i] = sum * scale
+            }
         }
 
         let capacity = AVAudioFrameCount(Double(frames) * outFormat.sampleRate / monoFormat.sampleRate) + 64
@@ -129,15 +140,15 @@ private final class StreamResampler: @unchecked Sendable {
         return Array(UnsafeBufferPointer(start: outData[0], count: Int(out.frameLength)))
     }
 
-    private func measure(_ data: UnsafePointer<UnsafeMutablePointer<Float>>, channels: Int, frames: Int, rate: Double) {
+    private func measure(_ sample: (Int, Int) -> Float, channels: Int, frames: Int, rate: Double) {
         if peaks.count != channels { peaks = [Float](repeating: 0, count: channels) }
         for c in 0..<channels {
-            for i in 0..<frames { peaks[c] = max(peaks[c], abs(data[c][i])) }
+            for i in 0..<frames { peaks[c] = max(peaks[c], abs(sample(c, i))) }
         }
         meterFrames += frames
         guard Double(meterFrames) >= rate else { return }
         let levels = peaks.enumerated().map { "\($0.offset + 1):\(Int((20 * log10(max(Double($0.element), 1e-9))).rounded()))" }
-        report("  [channel peaks dBFS " + levels.joined(separator: " ") + "]")
+        report("  [\(label) channel peaks dBFS " + levels.joined(separator: " ") + "]")
         peaks = [Float](repeating: 0, count: channels)
         meterFrames = 0
     }

@@ -4,11 +4,15 @@ import Foundation
 let usage = """
     usage:
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
-      meetcap listen [--out transcript.txt] [--speaker Dan] [--input <audio-file>]
-                     [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
+      meetcap processes
+      meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker Dan] [--call-speaker Call]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--input <audio-file>] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
 
-    listen captures the microphone (or plays --input at real-time pace) and appends
-    one "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. Ctrl-C or SIGTERM stops
+    listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
+    takes bundle IDs, which also match their helper processes, or executable names) and appends one
+    "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. --input plays a file at real-time
+    pace through one pipeline labeled --speaker instead. A mic line whose words mostly match call speech from
+    the same moment is call audio heard through speakers and is dropped, unless --keep-bleed. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
     """
 
@@ -57,67 +61,101 @@ func transcribe(path: String, version: AsrModelVersion) async throws {
     ))
 }
 
+let defaultCallApps = ["com.microsoft.teams2", "com.tinyspeck.slackmacgap"]
+
+/// One audio source and its pipeline.
+struct Pipeline {
+    let listener: Listener
+    let frames: AsyncStream<AudioFrame>
+    /// Ends the frame stream (live sources); file sources are cancelled instead.
+    let stop: (@MainActor () -> Void)?
+}
+
 @MainActor
-func listen(_ options: ListenOptions, input: URL?, pidFile: URL?) async throws {
+func listen(
+    _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
+    input: URL?, pidFile: URL?
+) async throws {
     let loadStart = Date()
     let vad = try await VadManager()
-    let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
-    try await eou.loadModels()
     var asr: AsrManager?
     if options.finalText == .tdt {
         let manager = AsrManager(config: .default)
         try await manager.loadModels(try await AsrModels.downloadAndLoad(version: options.model))
         asr = manager
     }
-    let listener = try await Listener(options: options, vad: vad, eou: eou, asr: asr)
-    report(String(format: "[models ready in %.1fs]", Date().timeIntervalSince(loadStart)))
-
-    let frames: AsyncStream<AudioFrame>
-    var mic: MicCapture?
-    if let input {
-        frames = try fileFrames(input)
-    } else {
-        if let reason = await MicCapture.requestPermission() {
-            fail("microphone access \(reason): allow your terminal app in System Settings > Privacy & Security > Microphone, then restart it")
-        }
-        let capture = MicCapture()
-        frames = try capture.start(channel: options.channel, meter: options.meter)
-        mic = capture
+    let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed)
+    // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
+    func makeListener(speaker: String, source: LineSource) async throws -> Listener {
+        let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
+        try await eou.loadModels()
+        var pipelineOptions = options
+        pipelineOptions.speaker = speaker
+        return try await Listener(options: pipelineOptions, source: source, vad: vad, eou: eou, asr: asr, sink: sink)
     }
+
+    var pipelines: [Pipeline] = []
+    if let input {
+        pipelines.append(Pipeline(listener: try await makeListener(speaker: options.speaker, source: .file), frames: try fileFrames(input), stop: nil))
+    } else {
+        if sources.contains("mic") {
+            if let reason = await MicCapture.requestPermission() {
+                fail("microphone access \(reason): allow meetcap (or your terminal app) in System Settings > Privacy & Security > Microphone")
+            }
+            let listener = try await makeListener(speaker: options.speaker, source: .mic)
+            let capture = MicCapture()
+            let frames = try capture.start(channel: options.channel, meter: options.meter)
+            pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
+        }
+        if sources.contains("call") {
+            let listener = try await makeListener(speaker: callSpeaker, source: .call)
+            let capture = CallCapture(apps: callApps, meter: options.meter)
+            pipelines.append(Pipeline(listener: listener, frames: capture.start(), stop: { capture.stop() }))
+        }
+    }
+    report(String(format: "[models ready in %.1fs]", Date().timeIntervalSince(loadStart)))
     report("[listening → \(options.output.path); Ctrl-C to stop]")
     if let pidFile { try "\(getpid())\n".write(to: pidFile, atomically: true, encoding: .utf8) }
     defer { if let pidFile { try? FileManager.default.removeItem(at: pidFile) } }
 
-    // Ctrl-C / SIGTERM end the stream; the open utterance is flushed below.
-    var signalSources: [DispatchSourceSignal] = []
-    let frameTask = Task {
-        for await frame in frames {
-            try await listener.consume(frame)
+    let tasks = pipelines.map { pipeline in
+        Task {
+            for await frame in pipeline.frames {
+                try await pipeline.listener.consume(frame)
+            }
         }
     }
+    // Ctrl-C / SIGTERM end the streams; the open utterances are flushed below.
+    var signalSources: [DispatchSourceSignal] = []
     for sig in [SIGINT, SIGTERM] {
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated {
-                if let mic { mic.stop() } else { frameTask.cancel() }
+                for (pipeline, task) in zip(pipelines, tasks) {
+                    if let stop = pipeline.stop { stop() } else { task.cancel() }
+                }
             }
         }
         source.resume()
         signalSources.append(source)
     }
 
-    do {
-        try await frameTask.value
-    } catch is CancellationError {}
-    try await listener.flush()
+    for (pipeline, task) in zip(pipelines, tasks) {
+        do {
+            try await task.value
+        } catch is CancellationError {}
+        try await pipeline.listener.flush()
+    }
+    try await sink.flush()
 
-    let latencies = await listener.latencies.sorted()
-    if !latencies.isEmpty {
+    for pipeline in pipelines {
+        let latencies = await pipeline.listener.latencies.sorted()
+        guard !latencies.isEmpty else { continue }
         let pick = { (q: Double) in latencies[min(latencies.count - 1, Int(Double(latencies.count) * q))] }
         report(String(
-            format: "[%d lines; end-of-speech → line latency: median %.2fs, p90 %.2fs, max %.2fs]",
-            latencies.count, pick(0.5), pick(0.9), latencies.last!
+            format: "[%@: %d lines; end-of-speech → line latency: median %.2fs, p90 %.2fs, max %.2fs]",
+            await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
     signalSources.forEach { $0.cancel() }
@@ -134,6 +172,9 @@ do {
     case "transcribe":
         guard let path = args.first, !path.hasPrefix("--") else { fail(usage) }
         try await transcribe(path: path, version: option("--model", in: args).map(parseModel) ?? .v3)
+    case "processes":
+        print("pid\tbundle ID\texecutable\tstate")
+        try listAudioProcesses().forEach { print($0) }
     case "listen":
         var options = ListenOptions()
         if let out = option("--out", in: args) { options.output = URL(fileURLWithPath: out) }
@@ -155,7 +196,12 @@ do {
         let input = option("--input", in: args).map { URL(fileURLWithPath: $0) }
         if let input, !FileManager.default.fileExists(atPath: input.path) { fail("no such file: \(input.path)") }
         let pidFile = option("--pid-file", in: args).map { URL(fileURLWithPath: $0) }
-        try await listen(options, input: input, pidFile: pidFile)
+        let sources = Set((option("--sources", in: args) ?? "mic,call").split(separator: ",").map(String.init))
+        guard !sources.isEmpty, sources.isSubset(of: ["mic", "call"]) else { fail("bad --sources; use mic, call or mic,call") }
+        let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? defaultCallApps
+        try await listen(
+            options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
+            dropBleed: !args.contains("--keep-bleed"), input: input, pidFile: pidFile)
     default:
         fail(usage)
     }

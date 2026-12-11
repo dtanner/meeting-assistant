@@ -1,0 +1,26 @@
+# Meeting Assistant
+
+Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. See `docs/PLAN.md` for the design and build status; full install and usage notes come in Phase 6.
+
+## Call audio
+
+`meetcap listen` transcribes two streams into one `transcript.txt`:
+
+- `Dan:` lines from the microphone
+- `Call:` lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+). No virtual audio device and no change to the output device are needed
+
+The first run asks to allow meetcap under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
+
+`meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
+
+Headphones are recommended. With speakers the mic also hears the call; meetcap drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
+
+### Fallback: BlackHole
+
+If the process tap does not work (an older macOS, or a Teams build whose audio comes from a process the tap cannot see), route call audio through [BlackHole](https://github.com/ExistentialAudio/BlackHole) instead:
+
+1. Install BlackHole 2ch (`brew install blackhole-2ch`).
+2. In Audio MIDI Setup, create a Multi-Output Device with your headphones or speakers plus BlackHole 2ch, and pick it as the call app's speaker (or the system output).
+3. Capture BlackHole 2ch as the call stream. meetcap does not read an input device other than the default mic yet; adding a `--call-device` option is the work this fallback needs.
+
+Drawbacks: the Multi-Output Device disables the system volume keys, and every app routed to it is captured, not only the call.

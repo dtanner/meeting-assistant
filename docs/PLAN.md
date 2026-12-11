@@ -2,7 +2,7 @@
 
 Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. Claude only sees transcript text, and only when triggered.
 
-Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12-10.
+Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12-10. Phase 2 code done 2026-12-10; real Slack huddle test pending (Teams call test moved to Phase 7).
 
 ## Decisions
 
@@ -94,13 +94,24 @@ Phase 1 results so far (2026-12-10):
 - Real voice (2026-12-10, Dan reading aloud into the Babyface mic via `meetcap.app`, ~20 s): 2 lines, every word right, both ended by EOU, latency 1.51 s and 1.69 s. Unscripted conversation with hesitations is still untested; tune `--eou-debounce` and the silence fallback in Phase 6 if lines split or merge badly
 
 ### Phase 2: Call audio via process tap
-- [ ] Find the running Teams/Slack processes by bundle ID (including helper processes that produce audio)
-- [ ] Core Audio process tap → aggregate device → 16 kHz mono stream (AudioCap repo as reference)
-- [ ] Second ASR pipeline on call audio; lines labeled `Call:` for now
-- [ ] Handle the app starting or quitting mid-run (re-attach the tap)
-- [ ] Speaker bleed: with speakers instead of headphones the mic hears the call. Pick a rule (recommend headphones; optionally drop mic segments that overlap call speech)
-- [ ] Write a BlackHole fallback note in the README
-- **Done when:** a real Teams call and a real Slack huddle produce both `Dan:` and `Call:` lines
+- [x] Find the running Teams/Slack processes by bundle ID (including helper processes that produce audio)
+- [x] Core Audio process tap → aggregate device → 16 kHz mono stream (AudioCap repo as reference)
+- [x] Second ASR pipeline on call audio; lines labeled `Call:` for now
+- [x] Handle the app starting or quitting mid-run (re-attach the tap)
+- [x] Speaker bleed: with speakers instead of headphones the mic hears the call. Pick a rule (recommend headphones; optionally drop mic segments that overlap call speech)
+- [x] Write a BlackHole fallback note in the README
+- [ ] Real Slack huddle: both `Dan:` and `Call:` lines
+- **Done when:** a real Slack huddle produces both `Dan:` and `Call:` lines (the Teams check moved to Phase 7 on 2026-12-10: Teams is not installed on the personal Mac)
+
+Phase 2 results (2026-12-10):
+- `meetcap listen` now runs two pipelines in one process, `--sources mic,call` by default. They share the VAD and TDT models; each has its own EOU model. One writer serializes lines into `transcript.txt`. `--call-speaker` sets the call label (default `Call`)
+- `CallCapture.swift`: one stereo-mixdown `CATapDescription` over every Core Audio process object whose bundle ID equals or starts with `<id>.` for an entry in `--call-apps` (default `com.microsoft.teams2,com.tinyspeck.slackmacgap`), or whose executable name equals an entry (for tests: `--call-apps afplay`). Private, unmuted tap in a private tap-only aggregate device (no sub-device: putting the Babyface in as clock device also opened its 14-channel input, delivered ahead of the tap's buffer). Tap format here: 48 kHz stereo interleaved float, averaged to mono and resampled to 16 kHz
+- Re-attach: listens for Core Audio process-list and default-output changes (plus a 5 s backstop poll) and rebuilds the tap when the matching set changes; on detach it pushes 3 s of silence to close an open utterance. With a 2 s poll only, the first ~2 s of a newly started process were lost; with the listener, none
+- `meetcap processes` lists Core Audio clients with pid, bundle ID, executable and playing/recording state. Slack here: `com.tinyspeck.slackmacgap` and two `com.tinyspeck.slackmacgap.helper` processes, both matched by the prefix rule
+- System-audio permission: `NSAudioCaptureUsageDescription` in Info.plist; macOS has no public preflight call. A tap without permission delivers exact zeros, so meetcap warns when a tapped process reports it is playing but the tap's peak is 0. The first test run got silence, then later runs worked, which fits a permission prompt answered during the first run
+- Tests (`meetcap.app`, `afplay` as the tapped app through the Babyface speakers): call only, the 5 test utterances word for word, latency 1.5–2.0 s. Mic and call together: both sides transcribed; latency median ~2.0 s per side (vs ~1.5 s one pipeline). Two `afplay` runs in a row re-attached each time
+- Bleed rule: headphones recommended; on by default, a mic line is dropped when ≥60% of its words appear in call lines overlapping its time (±2 s). While call audio was voiced near the mic utterance, the mic line waits up to 1.2 s for its call twin; otherwise it is written at once, so with headphones there is no delay unless both talk at once. `--keep-bleed` turns it off. Speaker test: all 4 bled mic lines dropped, call lines kept. A short genuine reply that repeats the call's words at the same moment (both say "yes") would be dropped too
+- BlackHole fallback documented in `README.md`; using it needs a `--call-device` option that is not built
 
 ### Phase 3: Diarization on the call stream
 - [ ] Sortformer streaming diarization on call audio
@@ -137,7 +148,8 @@ Phase 1 results so far (2026-12-10):
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
 - [ ] Claude Code logged in with the work Console account (check the work policy on sending transcripts)
 - [ ] Add Slack/Jira MCP servers with approval required
-- [ ] Re-check Teams bundle ID and tap behavior on the work build of Teams
+- [ ] Re-check Teams bundle ID and tap behavior on the work build of Teams (`meetcap processes` during a call; adjust `--call-apps` if the audio comes from another bundle ID)
+- [ ] Real Teams call produces both `Dan:` and `Call:` lines (moved from Phase 2)
 
 ## Open risks
 - FluidAudio streaming API names and Sortformer streaming maturity: check against the current repo in Phase 0
