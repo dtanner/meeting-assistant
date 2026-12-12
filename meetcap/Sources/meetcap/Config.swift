@@ -9,7 +9,7 @@ struct Config: Codable, Equatable {
     var callApps = ["com.microsoft.teams2", slackBundleID]
     /// Minutes between notes ticks; 0 turns them off.
     var notesIntervalMinutes = 10.0
-    /// Days to keep transcript.txt and asks.txt (used by `meet`).
+    /// Days to keep transcript.txt, asks.txt and meetcap.log (used by `meet`).
     var retentionDays = 7
     /// Model of the meeting session (used by `meet`).
     var defaultModel = "claude-sonnet-5-5"

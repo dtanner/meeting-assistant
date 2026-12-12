@@ -1,16 +1,74 @@
 # Meeting Assistant
 
-Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac. See `docs/PLAN.md` for the design and build status; full install and usage notes come in Phase 6.
+Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac; Claude sees transcript text, and only when something wakes it: the hotkey, "Hey Otto", the 10-minute notes tick, or the end of the meeting. See `docs/PLAN.md` for the design and build status.
+
+## Install
+
+Needs an Apple silicon Mac with macOS 14.4 or later, Xcode with Swift 6.2 or later, Python 3, and [Claude Code](https://claude.com/claude-code) logged in.
+
+```
+meetcap/scripts/build-app.sh
+mkdir -p ~/.local/bin && ln -s "$PWD/meet/meet" ~/.local/bin/meet
+```
+
+The second line needs `~/.local/bin` on your PATH. The build script signs with your Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With neither it signs ad-hoc, and macOS asks for every permission again after each build.
+
+The first `meet start` downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them. If it gives up after 60 seconds, the download is still running in the background: follow `meetcap.log` in the new folder under `~/Meetings` until it says `listening`, then run `meetcap/scripts/meetcap-app.sh stop <that folder>` and start again. Do this before a real meeting.
+
+### Permissions
+
+All are in System Settings > Privacy & Security, granted to meetcap, not to the terminal.
+
+| Permission | Used for | Without it |
+|---|---|---|
+| Microphone | Your side | Capture does not start |
+| Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
+| Accessibility | Names from the Slack huddle window | Speakers stay `Speaker N` until you name them |
+
+Claude Code also asks once whether to trust the folder. Accepting it for `~/Meetings` covers every meeting.
 
 ## Running a meeting
 
-Build once with `meetcap/scripts/build-app.sh`, and put `meet` on your PATH: `ln -s "$PWD/meet/meet" ~/.local/bin/meet`.
-
-- `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model
-- `meet stop`, from another terminal, ends the recording and waits for `summary.md`
+- `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
+- `meet stop`, from another terminal, ends the recording and waits for `summary.md`. Leave the Claude session open until then, since it writes the summary
 - `meet resume` reopens Claude if you closed it while recording
+- `meet status` says whether a meeting is being recorded
 
-Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya".
+Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
+
+## What is kept
+
+`meet start` and `meet stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `notes.md` and `speakers.json` stay. Only folders made by `meet start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
+
+Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
+
+## Settings
+
+`~/.config/meeting-assistant/config.json`. Every key is optional, and `meetcap/dist/meetcap.app/Contents/MacOS/meetcap config` prints the ones in effect.
+
+| Key | Default | |
+|---|---|---|
+| `wakePhrases` | `["Hey Otto"]` | Add the spelling you see in the transcript if yours is missed |
+| `hotkey` | `"ctrl+opt+o"` | Modifiers and a key joined by `+` |
+| `callApps` | Teams and Slack | Bundle IDs, helpers included |
+| `notesIntervalMinutes` | `10` | `0` turns notes ticks off |
+| `retentionDays` | `7` | Days to keep raw files |
+| `defaultModel` | `"claude-sonnet-5-5"` | Model of the meeting session |
+| `codeDirs` | `["~/code"]` | Folders Claude may read without asking |
+| `micChannel` | `1` | Only with `--no-echo-cancel` |
+
+## Troubleshooting
+
+`meetcap.log` in the meeting folder is the first place to look.
+
+- **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
+- **No `Dan:` lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
+- **Speakers have no names.** Keep the huddle open in its own window. Names need several turns of speech before they are written, and Teams names are not read yet
+- **Two people share a number.** Diarization holds at most 4 speakers on the call
+- **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
+- **`meet stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
+
+`meetcap` in this file means the binary inside the app: `meetcap/dist/meetcap.app/Contents/MacOS/meetcap`.
 
 ## Call audio
 
@@ -44,5 +102,3 @@ While the mic is captured, `meetcap listen` writes events to `asks.txt` next to 
 - Press `ctrl+opt+o`, wait for the sound, and say the instruction. A lower sound means nothing was heard
 - Or say "Hey Otto, …". "Hey Otto" alone plays the same sound and takes the next thing you say
 - Every 10 minutes a notes tick is written, if anything was said
-
-Settings are in `~/.config/meeting-assistant/config.json`; every key is optional, and `meetcap config` prints the ones in effect.

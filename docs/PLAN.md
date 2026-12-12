@@ -182,11 +182,16 @@ Phase 5 results (2026-12-11):
 - First start in `~/Meetings` shows Claude Code's folder-trust question; accepting it for a parent folder covers the meeting folders below it
 
 ### Phase 6: Retention, cost and polish
-- [ ] Purge raw files older than 7 days on each `meet start`/`meet stop` (optionally also a launchd job)
+- [x] Purge raw files older than 7 days on each `meet start`/`meet stop` (optionally also a launchd job)
 - [ ] Cost check: run a real 30–60 min meeting and record `/cost` or `/usage`; record the numbers here
 - [ ] Tune: transcript tail length, notes interval, effort, when to escalate to Opus
-- [ ] README: install, permissions, usage, troubleshooting
+- [x] README: install, permissions, usage, troubleshooting
 - **Done when:** a week of real use with the measured cost within budget
+
+Phase 6 results so far (2026-12-11):
+- Purge: `meet start` and `meet stop` (after the summary) delete `transcript.txt`, `asks.txt` and also `meetcap.log`, because the log repeats every transcript line. Age is the last write to any of the three. Only folders with a `meeting.json` count, so hand-made test folders are left alone. No launchd job, so nothing is purged between meetings
+- Not covered by the purge: Claude Code's own session files under `~/.claude/projects` hold the transcript lines Claude read, for 30 days by default
+- The cost check and tuning wait for a real meeting
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions

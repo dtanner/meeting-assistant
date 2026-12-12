@@ -27,6 +27,8 @@ CAP = HERE.parent / "meetcap"
 APP_SCRIPT = CAP / "scripts/meetcap-app.sh"
 MEETCAP = CAP / "dist/meetcap.app/Contents/MacOS/meetcap"
 ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
+# What was said, word for word. meetcap.log repeats every transcript line.
+RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
 LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ([^:]+): (.*)$")
 
 
@@ -192,7 +194,28 @@ def load_config():
     out = subprocess.run([str(MEETCAP), "config"], capture_output=True, text=True)
     if out.returncode:
         die(out.stderr.strip())
-    return json.loads(out.stdout)
+    config = json.loads(out.stdout)
+    if config["retentionDays"] < 0:
+        die("retentionDays in the config file is negative")
+    return config
+
+
+def purge(days):
+    """Deletes the raw files of meetings that last wrote to one more than `days` ago. Only folders `meet start` made
+    count, so anything else under ~/Meetings is left alone."""
+    limit = time.time() - days * 86400
+    for info in sorted(ROOT.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/meeting.json")):
+        folder = info.parent
+        raw = [folder / name for name in RAW_FILES if (folder / name).is_file()]
+        if folder.is_symlink() or not raw or max(f.stat().st_mtime for f in raw) > limit:
+            continue
+        try:
+            for f in raw:
+                f.unlink()
+        except OSError as error:
+            print(f"meet: could not purge {folder}: {error}", file=sys.stderr)
+            continue
+        print(f"purged the raw transcript of {folder}")
 
 
 def claude_command(folder, purpose, config, model, resume=False):
@@ -235,6 +258,7 @@ def cmd_start(args):
         last = Path((ROOT / ".current").read_text().strip())
         if capture_running(last):
             die(f"already recording in {last}; run: meet stop")
+    purge(config["retentionDays"])
     folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(args.purpose)}"
     try:
         folder.mkdir(mode=0o700)
@@ -272,6 +296,7 @@ def cmd_stop(args):
     while time.time() < end:
         if summary.exists() and summary.stat().st_size:
             print(f"summary: {summary}")
+            purge(load_config()["retentionDays"])
             return
         time.sleep(0.5)
     die(f"no summary after {args.timeout:.0f} s. Is the Claude session still open? The transcript is in {folder}")

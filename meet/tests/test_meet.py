@@ -1,9 +1,12 @@
 """python3 -m unittest discover -s meet/tests"""
+import contextlib
+import io
 import json
 import os
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -91,6 +94,40 @@ class MeetTest(unittest.TestCase):
         p.kill()
         lines = p.communicate()[0].splitlines()
         self.assertEqual([json.loads(l)["type"] for l in lines], ["error"])
+
+    def test_purge(self):
+        # `meet` has no .py suffix, so a plain import can't find it.
+        module = types.ModuleType("meet")
+        module.__file__ = str(MEET)
+        exec(compile(MEET.read_text(), str(MEET), "exec"), module.__dict__)
+        module.ROOT = Path(self.tmp.name)
+        raw = {"transcript.txt", "asks.txt", "meetcap.log"}
+        kept = {"meeting.json", "summary.md", "notes.md", "speakers.json"}
+
+        def folder(name, days, files=raw | kept):
+            d = module.ROOT / name
+            d.mkdir()
+            for f in files:
+                (d / f).write_text("x")
+                t = time.time() - days * 86400
+                os.utime(d / f, (t, t))
+            return d
+
+        old = folder("2026-01-01-0900-old", 7.1)
+        recent = folder("2026-01-02-0900-recent", 6.9)
+        # Started long ago but written to since.
+        active = folder("2026-01-03-0900-active", 30)
+        (active / "transcript.txt").write_text("new")
+        other = folder("trigger-test", 30)
+        by_hand = folder("2026-01-04-slack-test", 30, raw)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            module.purge(7)
+            module.purge(7)
+        self.assertEqual(out.getvalue().splitlines(), [f"purged the raw transcript of {old}"])
+        self.assertEqual({f.name for f in old.iterdir()}, kept)
+        for d in (recent, active, other):
+            self.assertEqual({f.name for f in d.iterdir()}, raw | kept)
+        self.assertEqual({f.name for f in by_hand.iterdir()}, raw)
 
 
 if __name__ == "__main__":
