@@ -21,7 +21,7 @@ meetcap/scripts/build-app.sh
 mkdir -p ~/.local/bin && ln -s "$PWD/meet/meet" ~/.local/bin/meet
 ```
 
-The second line needs `~/.local/bin` on your PATH. The build script signs with your Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With neither it signs ad-hoc, and macOS asks for every permission again after each build.
+The second line needs `~/.local/bin` on your PATH. The build script signs with your Developer ID or Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With none of them it signs ad-hoc, and macOS asks for every permission again after each build.
 
 The first `meet start` downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them. If it gives up after 60 seconds, the download is still running in the background: follow `meetcap.log` in the new folder under `~/Meetings` until it says `listening`, then run `MEET_DIR=<that folder> meet stop --timeout 1` and start again. Do this before a real meeting.
 
@@ -117,6 +117,22 @@ While the mic is captured, `meetcap listen` writes events to `asks.txt` next to 
 ## Development
 
 `just check` runs the tests, SwiftLint and a build, the same as CI. `just install-hooks` runs it before every commit.
+
+### Running a local build
+
+A checkout and an installed release can sit side by side. Each `meet` starts the app it belongs to, so run the one in the checkout by its path:
+
+```
+just build
+meet/meet start "trying a change"
+meet/meet stop        # from another terminal
+```
+
+Plain `meet` is the installed release (`which meet` shows which copy that is). `meet/meet` and `meet/prompt.md` are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app.
+
+- Both copies share `~/.config/meeting-assistant/config.json` and `~/Meetings`, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `meet/meet` command. Don't record with both at once: they would compete for the hotkey
+- Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
+- To test the transcription alone, without a microphone or Claude: `swift run --package-path meetcap meetcap listen --input <audio file> --out /tmp/transcript.txt`
 
 ### Releasing
 
