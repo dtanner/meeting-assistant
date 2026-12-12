@@ -21,5 +21,6 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", infoPlist]),
             ]
         ),
+        .testTarget(name: "meetcapTests", dependencies: ["meetcap"]),
     ]
 )

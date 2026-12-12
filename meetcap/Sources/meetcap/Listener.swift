@@ -53,6 +53,8 @@ actor Listener {
     private let source: LineSource
     /// Splits call utterances into `Speaker N` lines; nil labels every line with `options.speaker`.
     private let diarizer: CallDiarizer?
+    /// Gets each `Speaker N` run's time span, to match it with the name the call app highlights.
+    private let namer: SpeakerNamer?
 
     private var vadState: VadStreamState
     private var vadPending: [Float] = []
@@ -76,8 +78,9 @@ actor Listener {
 
     init(
         options: ListenOptions, source: LineSource, vad: VadManager, eou: StreamingEouAsrManager, asr: AsrManager?,
-        sink: TranscriptSink, diarizer: CallDiarizer? = nil
+        sink: TranscriptSink, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil
     ) async throws {
+        self.namer = namer
         self.diarizer = diarizer
         self.options = options
         self.vad = vad
@@ -261,6 +264,11 @@ extension Listener {
             try await sink.line(
                 source: source, start: utteranceStart.addingTimeInterval(run.start),
                 end: utteranceStart.addingTimeInterval(run.end), speaker: speaker, text: run.text)
+            if run.slot != nil {
+                await namer?.segment(
+                    speaker: speaker, start: utteranceStart.addingTimeInterval(run.start + shift),
+                    end: utteranceStart.addingTimeInterval(run.end + shift))
+            }
         }
     }
 }

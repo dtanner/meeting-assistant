@@ -5,8 +5,10 @@ let usage = """
     usage:
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
       meetcap processes
+      meetcap huddle [--watch <seconds>]
+      meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
       meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker Dan] [--call-speaker Call]
-                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
     takes bundle IDs, which also match their helper processes, or executable names) and appends one
@@ -17,6 +19,13 @@ let usage = """
     Call audio is diarized (Sortformer) into "Speaker 1".."Speaker 4" lines, labeled --call-speaker when no speaker
     is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
+
+    While diarizing call audio, listen also reads who Slack's huddle window highlights as speaking (Accessibility
+    permission) and writes the names it matches to speakers.json next to --out; --no-names turns this off.
+
+    huddle prints the participants of the open Slack huddle and, with --watch, who is highlighted as speaking.
+    ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
+    every change to <out-dir>/changes.txt. The files can contain message text.
     """
 
 func fail(_ message: String) -> Never {
@@ -64,7 +73,7 @@ func transcribe(path: String, version: AsrModelVersion) async throws {
     ))
 }
 
-let defaultCallApps = ["com.microsoft.teams2", "com.tinyspeck.slackmacgap"]
+let defaultCallApps = ["com.microsoft.teams2", slackBundleID]
 
 /// One audio source and its pipeline.
 struct Pipeline {
@@ -77,7 +86,7 @@ struct Pipeline {
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
-    diarize: Bool?, input: URL?, pidFile: URL?
+    diarize: Bool?, names: Bool, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
     let vad = try await VadManager()
@@ -89,13 +98,14 @@ func listen(
     }
     let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed)
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
-    func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil) async throws -> Listener {
+    func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil) async throws -> Listener {
         let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
         try await eou.loadModels()
         var pipelineOptions = options
         pipelineOptions.speaker = speaker
         return try await Listener(
-            options: pipelineOptions, source: source, vad: vad, eou: eou, asr: asr, sink: sink, diarizer: diarizer)
+            options: pipelineOptions, source: source, vad: vad, eou: eou, asr: asr, sink: sink, diarizer: diarizer,
+            namer: namer)
     }
 
     var pipelines: [Pipeline] = []
@@ -117,11 +127,21 @@ func listen(
         }
         if sources.contains("call") {
             let diarizer = diarize != false ? try await CallDiarizer() : nil
-            let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer)
+            var namer: SpeakerNamer?
+            if diarizer != nil, names, callApps.contains(slackBundleID) {
+                let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
+                namer = SpeakerNamer(file: file)
+            }
+            let reader = namer.map { HuddleReader(namer: $0) }
+            let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer, namer: namer)
             let capture = CallCapture(apps: callApps, meter: options.meter)
             var frames = capture.start()
+            reader?.start()
             if let diarizer { frames = diarizer.feeding(frames) }
-            pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
+            pipelines.append(Pipeline(listener: listener, frames: frames, stop: {
+                capture.stop()
+                reader?.stop()
+            }))
         }
     }
     report(String(format: "[models ready in %.1fs]", Date().timeIntervalSince(loadStart)))
@@ -186,6 +206,20 @@ do {
     case "processes":
         print("pid\tbundle ID\texecutable\tstate")
         try listAudioProcesses().forEach { print($0) }
+    case "huddle":
+        let text = option("--watch", in: args) ?? "0"
+        guard let watch = Double(text), watch >= 0 else { fail("bad --watch '\(text)'") }
+        try watchHuddle(seconds: watch)
+    case "ax-dump":
+        guard let path = args.first, !path.hasPrefix("--") else { fail(usage) }
+        var watch = 0.0
+        if let text = option("--watch", in: args) {
+            guard let value = Double(text), value >= 0 else { fail("bad --watch '\(text)'") }
+            watch = value
+        }
+        try dumpAccessibility(
+            bundleID: option("--app", in: args) ?? slackBundleID, windowFilter: option("--window", in: args),
+            dir: URL(fileURLWithPath: path), watch: watch)
     case "listen":
         var options = ListenOptions()
         if let out = option("--out", in: args) { options.output = URL(fileURLWithPath: out) }
@@ -214,7 +248,8 @@ do {
         try await listen(
             options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
             dropBleed: !args.contains("--keep-bleed"),
-            diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil, input: input, pidFile: pidFile)
+            diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil,
+            names: !args.contains("--no-names"), input: input, pidFile: pidFile)
     default:
         fail(usage)
     }
