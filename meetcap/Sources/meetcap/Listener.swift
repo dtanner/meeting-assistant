@@ -11,7 +11,7 @@ enum FinalText: String {
 }
 
 struct ListenOptions {
-    var speaker = "Dan"
+    var speaker = "Me"
     var output = URL(fileURLWithPath: "transcript.txt")
     var finalText = FinalText.tdt
     var model = AsrModelVersion.v3

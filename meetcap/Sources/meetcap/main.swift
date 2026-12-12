@@ -9,7 +9,7 @@ let usage = """
       meetcap config [--config <path>]
       meetcap huddle [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
-      meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker Dan] [--call-speaker Call]
+      meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker <name>] [--call-speaker Call]
                      [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--config <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
@@ -253,6 +253,7 @@ func run(_ command: String, _ args: [String]) async throws {
         let config = try loadConfig(args)
         var options = ListenOptions()
         options.channel = config.micChannel
+        options.speaker = config.userName
         if let out = option("--out", in: args) { options.output = URL(fileURLWithPath: out) }
         if let speaker = option("--speaker", in: args) { options.speaker = speaker }
         if let model = option("--model", in: args) { options.model = parseModel(model) }

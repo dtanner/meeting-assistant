@@ -47,7 +47,7 @@ if [[ -n $robot ]]; then
 fi
 
 echo "Starting meetcap..."
-"$root/scripts/meetcap-app.sh" start "$dir" --call-apps afplay,com.tinyspeck.slackmacgap --keep-bleed "$@"
+"$root/scripts/meetcap-app.sh" start "$dir" --call-apps afplay,com.tinyspeck.slackmacgap --keep-bleed --speaker Dan "$@"
 if [[ -z $robot ]]; then
     echo "\nA conversation will play for 55 s. Each time a line appears, read it aloud over the voices.\n"
     for n in 3 2 1; do echo "$n..."; sleep 1; done

@@ -24,8 +24,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CAP = HERE.parent / "meetcap"
-APP_SCRIPT = CAP / "scripts/meetcap-app.sh"
-MEETCAP = CAP / "dist/meetcap.app/Contents/MacOS/meetcap"
+if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # installed: meetcap.app/Contents/Resources/meet
+    APP, APP_SCRIPT = HERE.parents[2], HERE / "meetcap-app.sh"
+else:
+    APP, APP_SCRIPT = CAP / "dist/meetcap.app", CAP / "scripts/meetcap-app.sh"
+MEETCAP = APP / "Contents/MacOS/meetcap"
 ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
 # What was said, word for word. meetcap.log repeats every transcript line.
 RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
@@ -227,7 +230,7 @@ def claude_command(folder, purpose, config, model, resume=False):
     command = [
         "claude", "--model", model, "--permission-mode", "manual", "--name", folder.name,
         "--settings", json.dumps({"permissions": {"allow": allow}}),
-        "--append-system-prompt", (HERE / "prompt.md").read_text().replace("{purpose}", purpose),
+        "--append-system-prompt", (HERE / "prompt.md").read_text().replace("{user}", config["userName"]).replace("{purpose}", purpose),
     ]
     dirs = [str(Path(d).expanduser()) for d in config["codeDirs"]]
     dirs = [d for d in dirs if Path(d).is_dir()]

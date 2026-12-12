@@ -95,11 +95,29 @@ class MeetTest(unittest.TestCase):
         lines = p.communicate()[0].splitlines()
         self.assertEqual([json.loads(l)["type"] for l in lines], ["error"])
 
-    def test_purge(self):
+    def load(self, path=MEET):
         # `meet` has no .py suffix, so a plain import can't find it.
         module = types.ModuleType("meet")
-        module.__file__ = str(MEET)
-        exec(compile(MEET.read_text(), str(MEET), "exec"), module.__dict__)
+        module.__file__ = str(path)
+        exec(compile(MEET.read_text(), str(path), "exec"), module.__dict__)
+        return module
+
+    def test_finds_the_app(self):
+        app = Path(self.tmp.name).resolve() / "meetcap.app"
+        installed = self.load(app / "Contents/Resources/meet/meet")
+        self.assertEqual(installed.MEETCAP, app / "Contents/MacOS/meetcap")
+        self.assertEqual(installed.APP_SCRIPT, app / "Contents/Resources/meet/meetcap-app.sh")
+        self.assertEqual(self.load().APP, MEET.parent.parent / "meetcap/dist/meetcap.app")
+
+    def test_prompt_names_the_user(self):
+        config = {"userName": "Ana", "codeDirs": []}
+        command = self.load().claude_command(self.dir, "plan {user}", config, "m")
+        prompt = command[command.index("--append-system-prompt") + 1]
+        self.assertIn("You are Ana's assistant in a live meeting. Purpose: plan {user}\n", prompt)
+        self.assertNotIn("{purpose}", prompt)
+
+    def test_purge(self):
+        module = self.load()
         module.ROOT = Path(self.tmp.name)
         raw = {"transcript.txt", "asks.txt", "meetcap.log"}
         kept = {"meeting.json", "summary.md", "notes.md", "speakers.json"}
