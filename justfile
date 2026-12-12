@@ -1,0 +1,80 @@
+plist := "meetcap/Support/Info.plist"
+
+# List the recipes
+default:
+    @just --list
+
+# Run the Swift and Python tests
+test:
+    swift test --package-path meetcap
+    python3 -m unittest discover -s meet/tests
+
+# Run SwiftLint
+lint:
+    swiftlint lint --strict --quiet
+
+# Build meetcap/dist/meetcap.app
+build:
+    meetcap/scripts/build-app.sh
+
+# Everything CI runs
+check: test lint build
+
+# Build the app and pack it into a DMG
+dmg: build
+    release/make-dmg.sh
+
+# Run `just check` before every commit
+install-hooks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    hook=$(git rev-parse --git-path hooks/pre-commit)
+    printf '#!/bin/sh\njust check\n' > "$hook"
+    chmod +x "$hook"
+    echo "installed $hook"
+
+# Release: set the version, commit, tag with notes, push. Without a version, the next patch
+bump version="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git fetch --quiet --tags origin main
+    [ -z "$(git status --porcelain)" ] || { echo "uncommitted changes; commit or stash them first" >&2; exit 1; }
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "HEAD is not origin/main" >&2; exit 1; }
+    prev=$(git describe --tags --abbrev=0 --match '[0-9]*' 2>/dev/null || true)
+    version="{{version}}"
+    if [ -z "$version" ]; then
+        if [ -n "$prev" ]; then version="${prev%.*}.$((${prev##*.} + 1))"; else version=0.1.0; fi
+    fi
+    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "expected a version like 1.2.3, got $version" >&2; exit 1; }
+    ! git rev-parse -q --verify "refs/tags/$version" >/dev/null || { echo "tag $version exists" >&2; exit 1; }
+    just check
+
+    notes=$(mktemp)
+    trap 'rm -f "$notes"' EXIT
+    log=$(git log ${prev:+"$prev..HEAD"} --no-merges --format='- %s')
+    prompt="Write release notes for version $version of Meeting Assistant, a macOS command-line tool that transcribes
+    Teams and Slack calls on the Mac and lets Claude Code answer questions during them.
+    Commits since ${prev:-the beginning}:
+
+    $log
+
+    Output only a bullet list (- item), one line per bullet, past tense. Cover what users will notice and merge
+    related commits. Skip version bumps, CI and refactoring. Never use the word copilot."
+    if ! claude -p "$prompt" > "$notes" 2>/dev/null || [ ! -s "$notes" ]; then
+        echo "Claude did not write notes; using the commit subjects" >&2
+        printf '%s\n' "$log" > "$notes"
+    fi
+    echo; echo "Release $version:"; cat "$notes"; echo
+    read -rp "Edit the notes, publish, or stop? [e/p/S] " answer
+    if [ "$answer" = e ]; then
+        "${EDITOR:-vi}" "$notes"
+        read -rp "Publish $version? [p/S] " answer
+    fi
+    [ "$answer" = p ] || { echo "stopped; nothing was changed"; exit 1; }
+
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" {{plist}}
+    git add {{plist}}
+    git diff --cached --quiet || git commit --quiet -m "Version $version"
+    git tag -a "$version" --cleanup=verbatim -F "$notes"
+    git push --atomic origin HEAD:main "refs/tags/$version"
+    echo "Follow it with: gh run watch"

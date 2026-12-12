@@ -2,6 +2,8 @@ import Foundation
 
 /// `~/.config/meeting-assistant/config.json`. Every key is optional; a missing file means all defaults.
 struct Config: Codable, Equatable {
+    /// Your name, as the speaker of the mic lines. Defaults to the first name of the macOS account.
+    var userName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
     var wakePhrases = ["Hey Otto"]
     /// Modifiers and a key joined by `+`: `ctrl+opt+o`, `cmd+shift+space`, `f13`.
     var hotkey = "ctrl+opt+o"
@@ -29,6 +31,7 @@ struct Config: Codable, Equatable {
             try c.decodeIfPresent(T.self, forKey: key) ?? fallback
         }
         let d = Config()
+        userName = try value(.userName, d.userName)
         wakePhrases = try value(.wakePhrases, d.wakePhrases)
         hotkey = try value(.hotkey, d.hotkey)
         callApps = try value(.callApps, d.callApps)
@@ -47,6 +50,9 @@ struct Config: Codable, Equatable {
         } catch {
             throw MeetcapError("cannot read \(url.path): \(error)")
         }
+        guard !config.userName.trimmingCharacters(in: .whitespaces).isEmpty,
+              config.userName.rangeOfCharacter(from: CharacterSet(charactersIn: ":").union(.newlines)) == nil
+        else { throw MeetcapError("\(url.path): userName is empty or has a colon or line break") }
         guard config.notesIntervalMinutes >= 0 else { throw MeetcapError("\(url.path): notesIntervalMinutes is negative") }
         guard config.micChannel >= 1 else { throw MeetcapError("\(url.path): micChannel starts at 1") }
         return config

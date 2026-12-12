@@ -4,7 +4,17 @@ Live meeting assistant for Teams and Slack huddles. Audio and transcription stay
 
 ## Install
 
-Needs an Apple silicon Mac with macOS 14.4 or later, Xcode with Swift 6.2 or later, Python 3, and [Claude Code](https://claude.com/claude-code) logged in.
+Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://claude.com/claude-code) logged in.
+
+```
+brew install --cask dtanner/tap/meeting-assistant
+```
+
+This installs `meetcap.app` and the `meet` command. Open meetcap once from Applications so macOS asks its "downloaded from the Internet" question; it has no window.
+
+### From source
+
+Also needs Xcode with Swift 6.2 or later and Python 3.
 
 ```
 meetcap/scripts/build-app.sh
@@ -13,7 +23,7 @@ mkdir -p ~/.local/bin && ln -s "$PWD/meet/meet" ~/.local/bin/meet
 
 The second line needs `~/.local/bin` on your PATH. The build script signs with your Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With neither it signs ad-hoc, and macOS asks for every permission again after each build.
 
-The first `meet start` downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them. If it gives up after 60 seconds, the download is still running in the background: follow `meetcap.log` in the new folder under `~/Meetings` until it says `listening`, then run `meetcap/scripts/meetcap-app.sh stop <that folder>` and start again. Do this before a real meeting.
+The first `meet start` downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them. If it gives up after 60 seconds, the download is still running in the background: follow `meetcap.log` in the new folder under `~/Meetings` until it says `listening`, then run `MEET_DIR=<that folder> meet stop --timeout 1` and start again. Do this before a real meeting.
 
 ### Permissions
 
@@ -44,10 +54,11 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 ## Settings
 
-`~/.config/meeting-assistant/config.json`. Every key is optional, and `meetcap/dist/meetcap.app/Contents/MacOS/meetcap config` prints the ones in effect.
+`~/.config/meeting-assistant/config.json`. Every key is optional, and `/Applications/meetcap.app/Contents/MacOS/meetcap config` prints the ones in effect.
 
 | Key | Default | |
 |---|---|---|
+| `userName` | First name of the macOS account | Labels your lines in the transcript |
 | `wakePhrases` | `["Hey Otto"]` | Add the spelling you see in the transcript if yours is missed |
 | `hotkey` | `"ctrl+opt+o"` | Modifiers and a key joined by `+` |
 | `callApps` | Teams and Slack | Bundle IDs, helpers included |
@@ -68,7 +79,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **`meet stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
 
-`meetcap` in this file means the binary inside the app: `meetcap/dist/meetcap.app/Contents/MacOS/meetcap`.
+`meetcap` in this file means the binary inside the app: `/Applications/meetcap.app/Contents/MacOS/meetcap`, or `meetcap/dist/meetcap.app/Contents/MacOS/meetcap` when built from source.
 
 ## Call audio
 
@@ -102,3 +113,19 @@ While the mic is captured, `meetcap listen` writes events to `asks.txt` next to 
 - Press `ctrl+opt+o`, wait for the sound, and say the instruction. A lower sound means nothing was heard
 - Or say "Hey Otto, …". "Hey Otto" alone plays the same sound and takes the next thing you say
 - Every 10 minutes a notes tick is written, if anything was said
+
+## Development
+
+`just check` runs the tests, SwiftLint and a build, the same as CI. `just install-hooks` runs it before every commit.
+
+### Releasing
+
+`just bump` (next patch) or `just bump 0.2.0`, from an up-to-date `main`. It drafts release notes with Claude, asks before publishing, then pushes a version tag. The tag makes GitHub Actions build, sign and notarize a DMG, publish the GitHub release and update the cask in [dtanner/homebrew-tap](https://github.com/dtanner/homebrew-tap). If a release fails for a reason outside the code, use "Re-run failed jobs" on GitHub; otherwise fix it and bump again.
+
+The release needs six repository secrets, set once with `release/setup-secrets.sh <developer-id.p12>`.
+
+The pipeline is modeled on [montty](https://github.com/tednaleid/montty)'s.
+
+## License
+
+MIT

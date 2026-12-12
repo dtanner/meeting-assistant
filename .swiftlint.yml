@@ -1,0 +1,20 @@
+# Style and bug-prone patterns only; the size and complexity rules are off.
+included:
+  - meetcap/Sources
+  - meetcap/Tests
+
+disabled_rules:
+  - closure_parameter_position
+  - cyclomatic_complexity
+  - function_body_length
+  - function_parameter_count
+  - identifier_name
+  - large_tuple
+  - opening_brace
+  - optional_data_string_conversion
+  - statement_position
+  - trailing_comma
+
+line_length:
+  warning: 160
+  ignores_multiline_strings: true

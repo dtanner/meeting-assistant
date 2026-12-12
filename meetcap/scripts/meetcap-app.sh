@@ -4,8 +4,9 @@
 #   meetcap-app.sh stop <dir>                        SIGTERM; meetcap writes the line in progress and exits
 #   meetcap-app.sh status <dir>
 set -euo pipefail
-root=${0:A:h:h}
-app=$root/dist/meetcap.app
+# Inside the installed app this script sits in meetcap.app/Contents/Resources/meet; in a checkout, in meetcap/scripts.
+here=${0:A:h}
+if [[ $here == *.app/Contents/Resources/meet ]]; then app=${here:h:h:h}; else app=${here:h}/dist/meetcap.app; fi
 
 usage() { echo "usage: ${0:t} start|stop|status <dir> [listen options...]" >&2; exit 2; }
 (( $# >= 2 )) || usage

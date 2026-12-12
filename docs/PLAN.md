@@ -16,6 +16,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Periodic notes | Every 10 min, a NOTES tick asks Claude to update `notes.md` (decisions, action items, open questions) |
 | Output | Claude Code terminal only |
 | Packaging | `meetcap` ships as a background app bundle (`meetcap.app`, no Dock icon) that `meet start` launches, so macOS grants mic and system-audio permission to meetcap itself, whatever terminal runs `meet` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
+| Distribution | Public repo `dtanner/meeting-assistant`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `meet` ships inside `meetcap.app` (decided 2026-12-11) |
 | Launch | `meet start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. `meet stop` writes the summary, stops capture and cleans up |
 | Model | Default Sonnet 5.5 (`claude-sonnet-5-5`). For hard questions the session hands off to an Opus 5.5 subagent (Agent tool, `model: opus`). `--model` overrides the default |
 | Claude permissions | Read code/docs, web search, write files in the meeting folder, external actions (Slack/Jira via MCP) with per-action approval |
@@ -192,6 +193,13 @@ Phase 6 results so far (2026-12-11):
 - Purge: `meet start` and `meet stop` (after the summary) delete `transcript.txt`, `asks.txt` and also `meetcap.log`, because the log repeats every transcript line. Age is the last write to any of the three. Only folders with a `meeting.json` count, so hand-made test folders are left alone. No launchd job, so nothing is purged between meetings
 - Not covered by the purge: Claude Code's own session files under `~/.claude/projects` hold the transcript lines Claude read, for 30 days by default
 - The cost check and tuning wait for a real meeting
+
+### Phase 6b: Build and release pipeline
+- [x] Public repo and shared tap
+- [x] CI (`just check`), release workflow, cask, `just bump`
+- [ ] Developer ID Application certificate and the release secrets (`release/setup-secrets.sh`)
+- [ ] First release, installed from the cask
+- **Done when:** `brew install --cask dtanner/tap/meeting-assistant` gives a working `meet start`
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions

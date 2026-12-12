@@ -143,3 +143,14 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
     expected.hotkey = "f13"
     #expect(config == expected)
 }
+
+@Test func userNameMustFitATranscriptLine() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Data(#"{"userName": "Ana"}"#.utf8).write(to: url)
+    #expect(try Config.load(from: url).userName == "Ana")
+    for bad in [" ", "Ana: x"] {
+        try JSONEncoder().encode(["userName": bad]).write(to: url)
+        #expect(throws: MeetcapError.self) { try Config.load(from: url) }
+    }
+}
