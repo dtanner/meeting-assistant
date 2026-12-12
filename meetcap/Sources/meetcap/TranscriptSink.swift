@@ -5,6 +5,13 @@ enum LineSource {
     case mic, call, file
 }
 
+struct WrittenLine: Sendable {
+    let source: LineSource
+    let start: Date
+    let end: Date
+    let text: String
+}
+
 /// Receives finished lines from every pipeline and writes them, dropping mic lines that are call audio picked
 /// up by the mic (speakers instead of headphones).
 ///
@@ -40,7 +47,11 @@ actor TranscriptSink {
     private var pending: [PendingLine] = []
     private var nextID = 0
 
-    init(writer: TranscriptWriter, dropBleed: Bool) {
+    /// Gets every line after it is in the transcript, in order.
+    private let onLine: (@Sendable (WrittenLine) -> Void)?
+
+    init(writer: TranscriptWriter, dropBleed: Bool, onLine: (@Sendable (WrittenLine) -> Void)? = nil) {
+        self.onLine = onLine
         self.writer = writer
         self.dropBleed = dropBleed
     }
@@ -53,9 +64,9 @@ actor TranscriptSink {
     func line(source: LineSource, start: Date, end: Date, speaker: String, text: String) throws {
         switch source {
         case .file:
-            try writer.write(time: start, speaker: speaker, text: text)
+            try write(.file, start, end, speaker, text)
         case .call:
-            try writer.write(time: start, speaker: speaker, text: text)
+            try write(.call, start, end, speaker, text)
             guard dropBleed else { return }
             recentCall.append(CallLine(start: start, end: end, words: words(text)))
             recentCall.removeAll { $0.end < Date().addingTimeInterval(-60) }
@@ -64,11 +75,11 @@ actor TranscriptSink {
                 reportDrop(line.speaker, line.text)
             }
         case .mic:
-            guard dropBleed else { return try writer.write(time: start, speaker: speaker, text: text) }
+            guard dropBleed else { return try write(.mic, start, end, speaker, text) }
             if isBleed(start: start, end: end, text: text) { return reportDrop(speaker, text) }
             // Call audio active during this utterance: its twin may still be on the way.
             guard lastCallVoice >= start.addingTimeInterval(-window) else {
-                return try writer.write(time: start, speaker: speaker, text: text)
+                return try write(.mic, start, end, speaker, text)
             }
             let id = nextID
             nextID += 1
@@ -82,14 +93,19 @@ actor TranscriptSink {
 
     /// Writes mic lines still waiting (shutdown).
     func flush() throws {
-        for line in pending { try writer.write(time: line.start, speaker: line.speaker, text: line.text) }
+        for line in pending { try write(.mic, line.start, line.end, line.speaker, line.text) }
         pending.removeAll()
     }
 
     private func release(_ id: Int) throws {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         let line = pending.remove(at: index)
-        try writer.write(time: line.start, speaker: line.speaker, text: line.text)
+        try write(.mic, line.start, line.end, line.speaker, line.text)
+    }
+
+    private func write(_ source: LineSource, _ start: Date, _ end: Date, _ speaker: String, _ text: String) throws {
+        try writer.write(time: start, speaker: speaker, text: text)
+        onLine?(WrittenLine(source: source, start: start, end: end, text: text))
     }
 
     private func isBleed(start: Date, end: Date, text: String) -> Bool {

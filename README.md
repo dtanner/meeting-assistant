@@ -26,3 +26,13 @@ If the process tap does not work (an older macOS, or a Teams build whose audio c
 3. Capture BlackHole 2ch as the call stream. meetcap does not read an input device other than the default mic yet; adding a `--call-device` option is the work this fallback needs.
 
 Drawbacks: the Multi-Output Device disables the system volume keys, and every app routed to it is captured, not only the call.
+
+## Asking Claude
+
+While the mic is captured, `meetcap listen` writes events to `asks.txt` next to the transcript:
+
+- Press `ctrl+opt+o`, wait for the sound, and say the instruction. A lower sound means nothing was heard
+- Or say "Hey Otto, …". "Hey Otto" alone plays the same sound and takes the next thing you say
+- Every 10 minutes a notes tick is written, if anything was said
+
+Settings are in `~/.config/meeting-assistant/config.json`; every key is optional, and `meetcap config` prints the ones in effect.

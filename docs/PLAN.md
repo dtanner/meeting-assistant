@@ -143,12 +143,22 @@ Phase 3 results so far (2026-12-11):
 - Not yet measured: a real 3–4 person call, crosstalk, more than 4 speakers (Sortformer's hard limit: a fifth speaker is merged or missed)
 
 ### Phase 4: Triggers and the event file
-- [ ] Config file load with defaults (`~/.config/meeting-assistant/config.json`)
+- [x] Config file load with defaults (`~/.config/meeting-assistant/config.json`)
 - [ ] Global hotkey (Carbon `RegisterEventHotKey`, which needs no Accessibility permission). On press: play a sound and capture the next mic utterance as `ask` text, with a timeout
-- [ ] Wake-phrase match on mic lines (configurable list, fuzzy). The text after the phrase becomes the ask; if empty, the next utterance does
-- [ ] 10-minute `notes` ticks
-- [ ] JSON-lines writer for `asks.txt`
+- [x] Wake-phrase match on mic lines (configurable list, fuzzy). The text after the phrase becomes the ask; if empty, the next utterance does
+- [x] 10-minute `notes` ticks
+- [x] JSON-lines writer for `asks.txt`
+- [x] Real voice: Dan asks by wake phrase (2026-12-11)
+- [ ] Real use: Dan asks by hotkey, and a 10-minute normal conversation shows no false trigger
 - **Done when:** a hotkey press or "Hey Otto, …" produces the right `ask` event, and no false triggers show up in a 10-minute normal conversation
+
+Phase 4 results so far (2026-12-11):
+- `Config.swift`: keys `wakePhrases`, `hotkey` (default `ctrl+opt+o`), `callApps`, `notesIntervalMinutes`, `retentionDays`, `defaultModel`, `micChannel`; all optional, flags win, `--config <path>` reads another file, `meetcap config` prints the settings in effect
+- `Triggers.swift`: `asks.txt` is written next to `--out` whenever the mic is captured (`--no-triggers` turns it off, `--triggers` turns it on for an `--input` file). Only mic lines can trigger, and only after the bleed filter, so nobody on the call can. The hotkey plays a sound (Tink) and the next utterance that starts within 10 s is the ask; pressing it mid-speech cuts the open utterance if it is older than 1.5 s. "Hey Otto" with nothing after it does the same. No speech plays Basso. A notes tick is skipped when no line was written since the last one, to save a Claude call
+- Wake matching: "hey" must match up to i/y and a/e; "otto" also matches by a coarse sound key or one letter off. Across 7 `say` voices Parakeet wrote "Otto", "auto" or "Oto" in 12 of 14 sentences (the old Fred voice gave "I don't know"). Said alone it once came out "Hei auto"; Tessa's bare phrase came out "Hey autumn", which does not match. If Dan's voice gives another spelling, add it to `wakePhrases`
+- The hotkey needs the AppKit event loop, so `main.swift` now runs `NSApplication` on the main thread and the commands in a task
+- Dan's voice through the mic (2026-12-11, ~1 min): "Hey Otto." alone armed it, and "Hey Auto use the say command…" became one wake ask with the right text. No hotkey press in that run
+- Test: a scripted `say` stream with a synthetic key press gave the wake ask, the bare-wake ask, the hotkey ask and the notes ticks, and "They ought to ship the auto scaling change" did not trigger
 
 ### Phase 5: `meet` CLI and the Claude Code session
 - [ ] `meet start "purpose" [--model]`: meeting folder, launch meetcap (background, pid file), launch `claude` in the meeting folder with the meeting prompt

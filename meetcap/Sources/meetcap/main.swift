@@ -1,3 +1,4 @@
+import AppKit
 import FluidAudio
 import Foundation
 
@@ -5,10 +6,11 @@ let usage = """
     usage:
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
       meetcap processes
+      meetcap config [--config <path>]
       meetcap huddle [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
       meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker Dan] [--call-speaker Call]
-                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--config <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
     takes bundle IDs, which also match their helper processes, or executable names) and appends one
@@ -22,6 +24,13 @@ let usage = """
 
     While diarizing call audio, listen also reads who Slack's huddle window highlights as speaking (Accessibility
     permission) and writes the names it matches to speakers.json next to --out; --no-names turns this off.
+
+    While capturing the mic, listen writes events for Claude to asks.txt next to --out: an ask after the hotkey (a
+    sound plays, and the next thing you say is the instruction) or a wake phrase, and a notes tick every few minutes.
+    --no-triggers turns this off; --triggers turns it on for an --input file.
+
+    Defaults for the hotkey, wake phrases, notes interval, call apps and mic channel come from
+    ~/.config/meeting-assistant/config.json or the --config file; config prints the settings in effect.
 
     huddle prints the participants of the open Slack huddle and, with --watch, who is highlighted as speaking.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
@@ -73,8 +82,6 @@ func transcribe(path: String, version: AsrModelVersion) async throws {
     ))
 }
 
-let defaultCallApps = ["com.microsoft.teams2", slackBundleID]
-
 /// One audio source and its pipeline.
 struct Pipeline {
     let listener: Listener
@@ -86,7 +93,7 @@ struct Pipeline {
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
-    diarize: Bool?, names: Bool, input: URL?, pidFile: URL?
+    diarize: Bool?, names: Bool, triggers: Config?, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
     let vad = try await VadManager()
@@ -96,7 +103,8 @@ func listen(
         try await manager.loadModels(try await AsrModels.downloadAndLoad(version: options.model))
         asr = manager
     }
-    let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed)
+    let (lines, lineFeed) = AsyncStream.makeStream(of: WrittenLine.self, bufferingPolicy: .unbounded)
+    let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed) { lineFeed.yield($0) }
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
     func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil) async throws -> Listener {
         let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
@@ -149,6 +157,14 @@ func listen(
     if let pidFile { try "\(getpid())\n".write(to: pidFile, atomically: true, encoding: .utf8) }
     defer { if let pidFile { try? FileManager.default.removeItem(at: pidFile) } }
 
+    // The user's own stream is the first pipeline: the mic, or the --input file.
+    var triggerRun: TriggerRun?
+    if let triggers, let own = pipelines.first?.listener {
+        let asks = options.output.deletingLastPathComponent().appendingPathComponent("asks.txt")
+        triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own)
+    }
+    defer { triggerRun?.stop() }
+
     let tasks = pipelines.map { pipeline in
         Task {
             for await frame in pipeline.frames {
@@ -179,6 +195,8 @@ func listen(
         try await pipeline.listener.flush()
     }
     try await sink.flush()
+    lineFeed.finish()
+    await triggerRun?.drain()
 
     for pipeline in pipelines {
         let latencies = await pipeline.listener.latencies.sorted()
@@ -192,13 +210,14 @@ func listen(
     signalSources.forEach { $0.cancel() }
 }
 
-var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail(usage) }
-args.removeFirst()
-let verbose = args.contains("--verbose")
-AppLogger.minimumLevel = verbose ? .info : .warning
+func loadConfig(_ args: [String]) throws -> Config {
+    guard let path = option("--config", in: args) else { return try Config.load() }
+    guard FileManager.default.fileExists(atPath: path) else { fail("no such file: \(path)") }
+    return try Config.load(from: URL(fileURLWithPath: path))
+}
 
-do {
+@MainActor
+func run(_ command: String, _ args: [String]) async throws {
     switch command {
     case "transcribe":
         guard let path = args.first, !path.hasPrefix("--") else { fail(usage) }
@@ -220,8 +239,14 @@ do {
         try dumpAccessibility(
             bundleID: option("--app", in: args) ?? slackBundleID, windowFilter: option("--window", in: args),
             dir: URL(fileURLWithPath: path), watch: watch)
+    case "config":
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        print(String(decoding: try encoder.encode(loadConfig(args)), as: UTF8.self))
     case "listen":
+        let config = try loadConfig(args)
         var options = ListenOptions()
+        options.channel = config.micChannel
         if let out = option("--out", in: args) { options.output = URL(fileURLWithPath: out) }
         if let speaker = option("--speaker", in: args) { options.speaker = speaker }
         if let model = option("--model", in: args) { options.model = parseModel(model) }
@@ -244,15 +269,32 @@ do {
         let pidFile = option("--pid-file", in: args).map { URL(fileURLWithPath: $0) }
         let sources = Set((option("--sources", in: args) ?? "mic,call").split(separator: ",").map(String.init))
         guard !sources.isEmpty, sources.isSubset(of: ["mic", "call"]) else { fail("bad --sources; use mic, call or mic,call") }
-        let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? defaultCallApps
+        let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? config.callApps
+        let triggers = input == nil ? sources.contains("mic") && !args.contains("--no-triggers") : args.contains("--triggers")
         try await listen(
             options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
             dropBleed: !args.contains("--keep-bleed"),
             diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil,
-            names: !args.contains("--no-names"), input: input, pidFile: pidFile)
+            names: !args.contains("--no-names"), triggers: triggers ? config : nil, input: input, pidFile: pidFile)
     default:
         fail(usage)
     }
-} catch {
-    fail("error: \(error)")
 }
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+guard let command = arguments.first else { fail(usage) }
+arguments.removeFirst()
+AppLogger.minimumLevel = arguments.contains("--verbose") ? .info : .warning
+
+Task {
+    do {
+        try await run(command, arguments)
+        exit(0)
+    } catch {
+        fail("error: \(error)")
+    }
+}
+// Global hotkeys arrive through the AppKit event loop, so it owns the main thread. `.prohibited` keeps the plain
+// binary out of the Dock, like LSUIElement does for the bundle.
+NSApplication.shared.setActivationPolicy(.prohibited)
+NSApplication.shared.run()

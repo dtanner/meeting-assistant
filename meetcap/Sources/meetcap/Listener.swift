@@ -37,7 +37,7 @@ struct ListenOptions {
 
 /// Why an utterance ended.
 enum EndReason: String {
-    case eou, silence, max, stop
+    case eou, silence, max, stop, cut
 }
 
 /// Segments a 16 kHz stream into utterances and writes one transcript line per utterance.
@@ -67,6 +67,9 @@ actor Listener {
     private var utteranceStartSample = 0
     private var lastVoicedArrival = Date()
     private var silentSamples = 0
+    /// End the open utterance at the next chunk if it started before this (the hotkey was pressed mid-speech).
+    private var cutBefore: Date?
+    var isSpeaking: Bool { utterance != nil }
 
     private(set) var latencies: [Double] = []
     var speaker: String { options.speaker }
@@ -100,6 +103,11 @@ actor Listener {
         }
     }
 
+    /// Ends the open utterance if it started before `time`, so what is said next gets its own line.
+    func cut(startedBefore time: Date) {
+        cutBefore = time
+    }
+
     /// Ends any open utterance (Ctrl-C / SIGTERM / end of file).
     func flush() async throws {
         // The stream has ended: diarize the rest so the open utterance's frames are final.
@@ -120,6 +128,10 @@ actor Listener {
         if voiced, source == .call { await sink.callVoiced(at: arrival) }
         if options.meter { meter(chunk, probability: result.probability) }
 
+        if let time = cutBefore {
+            cutBefore = nil
+            if utterance != nil, utteranceStart < time { try await endUtterance(.cut) }
+        }
         guard utterance != nil else {
             guard voiced else {
                 preroll.append(contentsOf: chunk)
@@ -215,7 +227,7 @@ actor Listener {
             try await sink.line(source: source, start: utteranceStart, end: lastVoicedArrival, speaker: options.speaker, text: text)
         }
         let latency = Date().timeIntervalSince(lastVoicedArrival)
-        if reason != .stop { latencies.append(latency) }
+        if reason != .stop, reason != .cut { latencies.append(latency) }
         report(String(format: "  (%@ latency %.2fs, end=%@, asr %.0fms)", options.speaker, latency, reason.rawValue, asrSeconds * 1000))
     }
 }
