@@ -21,7 +21,7 @@ cp ../meet/meet ../meet/prompt.md scripts/meetcap-app.sh "$app/Contents/Resource
 cp ../LICENSE "$app/Contents/Resources/"
 
 identity=${MEETCAP_SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
-    | grep '"Apple Development' | grep -v REVOKED | head -1 | awk '{print $2}')}
+    | grep '"Apple Development' | grep -v REVOKED | head -1 | awk '{print $2}' || true)}
 if [[ -z $identity ]]; then
     echo "warning: no Apple Development certificate; signing ad-hoc (mic permission resets on every build)" >&2
     identity=-
