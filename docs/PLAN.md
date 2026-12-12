@@ -1,6 +1,6 @@
 # Meeting Assistant — Build Plan
 
-Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. Claude only sees transcript text, and only when triggered.
+Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac. Claude only sees transcript text, and only when triggered.
 
 Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12-10. Phase 2 done 2026-12-11 (Teams call test moved to Phase 7). Phase 3 diarization code done 2026-12-11; needs a real multi-person call.
 

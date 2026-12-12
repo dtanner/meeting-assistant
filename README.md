@@ -1,6 +1,6 @@
 # Meeting Assistant
 
-Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. See `docs/PLAN.md` for the design and build status; full install and usage notes come in Phase 6.
+Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac. See `docs/PLAN.md` for the design and build status; full install and usage notes come in Phase 6.
 
 ## Running a meeting
 
