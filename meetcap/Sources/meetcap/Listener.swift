@@ -33,6 +33,8 @@ struct ListenOptions {
     var channel = 1
     /// Apple voice processing on the mic: removes what the Mac plays (the call on speakers) from the mic signal.
     var echoCancel = true
+    /// Stop the mic engine after this many seconds, to test its recovery.
+    var testStopMicAfter: Double?
 }
 
 /// Why an utterance ended.

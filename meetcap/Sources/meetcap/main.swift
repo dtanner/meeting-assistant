@@ -131,6 +131,12 @@ func listen(
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
             let capture = MicCapture()
             let frames = try capture.start(channel: options.channel, meter: options.meter, echoCancel: options.echoCancel)
+            if let seconds = options.testStopMicAfter {
+                Task {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    capture.simulateDeviceChange()
+                }
+            }
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
         if sources.contains("call") {
@@ -258,6 +264,8 @@ func run(_ command: String, _ args: [String]) async throws {
             guard let value = Int(ms), value >= 0 else { fail("bad --eou-debounce '\(ms)'") }
             options.eouDebounceMs = value
         }
+        // For testing the mic watchdog; not in the usage text.
+        options.testStopMicAfter = option("--test-stop-mic", in: args).flatMap(Double.init)
         options.meter = args.contains("--meter")
         options.echoCancel = !args.contains("--no-echo-cancel")
         if let channel = option("--channel", in: args) {

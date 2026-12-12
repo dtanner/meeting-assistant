@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import FluidAudio
 import Foundation
+import os
 
 /// A block of 16 kHz mono samples and the wall-clock time its last sample arrived.
 struct AudioFrame: Sendable {
@@ -13,8 +14,11 @@ let sampleRate = 16_000
 /// Live microphone capture via AVAudioEngine, converted to 16 kHz mono Float32.
 @MainActor
 final class MicCapture {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var continuation: AsyncStream<AudioFrame>.Continuation?
+    private var options: (channel: Int, meter: Bool, echoCancel: Bool) = (1, false, true)
+    private var watchdog: Task<Void, Never>?
+    private let lastBuffer = OSAllocatedUnfairLock(initialState: Date())
 
     /// Returns nil when access is granted, else the reason it is not.
     nonisolated static func requestPermission() async -> String? {
@@ -35,8 +39,64 @@ final class MicCapture {
     ///     (the call on speakers) from the mic signal. The processed voice is channel 1 of its output (which
     ///     reports 31 channels with the Babyface input and output devices), so `channel` is ignored.
     func start(channel: Int, meter: Bool, echoCancel: Bool) throws -> AsyncStream<AudioFrame> {
+        options = (channel, meter, echoCancel)
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
+        self.continuation = continuation
+        try startEngine()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                self?.checkAlive()
+            }
+        }
+        return stream
+    }
+
+    /// macOS stops the engine when the audio setup changes (the default input or output device switches, a headset is
+    /// plugged in) and leaves restarting to the app. A live mic delivers buffers even in silence, so none for 1.5 s
+    /// means it stopped. A new engine picks up the current devices and their formats.
+    private func checkAlive() {
+        let silentFor = Date().timeIntervalSince(lastBuffer.withLock { $0 })
+        guard silentFor > 1.5 else {
+            if recovering, silentFor >= 0 {
+                recovering = false
+                report("[mic: audio is back]")
+            }
+            return
+        }
+        if !recovering { report("[mic: no audio for \(String(format: "%.1f", silentFor)) s; restarting]") }
+        recovering = true
+        tearDown()
+        engine = AVAudioEngine()
+        do {
+            try startEngine()
+            // Closes an utterance cut off by the gap.
+            continuation?.yield(AudioFrame(samples: [Float](repeating: 0, count: 3 * sampleRate), arrival: Date()))
+        } catch {
+            report("[mic: restart failed: \(error); trying again]")
+            lastBuffer.withLock { $0 = Date() }
+        }
+    }
+
+    private var recovering = false
+
+    /// Stops the engine the way a device change does, to test the recovery.
+    func simulateDeviceChange() {
+        report("[mic: test: stopping the engine]")
+        engine.stop()
+    }
+
+    private func tearDown() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private func startEngine() throws {
+        guard let continuation else { return }
+        let (_, meter, echoCancel) = options
         let input = engine.inputNode
-        var channel = channel
+        var channel = options.channel
         if echoCancel {
             try input.setVoiceProcessingEnabled(true)
             // Keep the call and other apps at full volume; by default voice processing turns them down.
@@ -54,33 +114,34 @@ final class MicCapture {
         report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)"
             + (echoCancel ? ", echo cancellation on]" : "]"))
 
-        let (stream, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
-        self.continuation = continuation
         let resampler = try StreamResampler(inputRate: inFormat.sampleRate, channel: channel - 1, meter: meter, label: "mic")
 
         // ~100 ms buffers; the tap runs on an audio thread, so only convert and hand off here.
         let bufferSize = AVAudioFrameCount(inFormat.sampleRate / 10)
         input.installTap(
             onBus: 0, bufferSize: bufferSize, format: inFormat,
-            block: Self.tapBlock(resampler: resampler, continuation: continuation))
+            block: Self.tapBlock(resampler: resampler, continuation: continuation, lastBuffer: lastBuffer))
         engine.prepare()
         try engine.start()
-        return stream
+        // The first buffer can take a moment; allow 3 s before the watchdog steps in.
+        lastBuffer.withLock { $0 = Date().addingTimeInterval(1.5) }
     }
 
     /// Built outside the main actor: the tap runs on an audio thread.
     private nonisolated static func tapBlock(
-        resampler: StreamResampler, continuation: AsyncStream<AudioFrame>.Continuation
+        resampler: StreamResampler, continuation: AsyncStream<AudioFrame>.Continuation,
+        lastBuffer: OSAllocatedUnfairLock<Date>
     ) -> AVAudioNodeTapBlock {
         { buffer, _ in
+            lastBuffer.withLock { $0 = Date() }
             let samples = resampler.convert(buffer)
             if !samples.isEmpty { continuation.yield(AudioFrame(samples: samples, arrival: Date())) }
         }
     }
 
     func stop() {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        watchdog?.cancel()
+        tearDown()
         continuation?.finish()
     }
 }
