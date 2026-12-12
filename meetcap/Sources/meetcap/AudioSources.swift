@@ -31,8 +31,18 @@ final class MicCapture {
     ///   - channel: 1-based input channel to transcribe. Multichannel interfaces put each input on its own
     ///     channel, and a generic downmix of them can come out silent, so one channel is picked explicitly.
     ///   - meter: print each channel's peak level once a second, to find the channel the mic is on.
-    func start(channel: Int, meter: Bool) throws -> AsyncStream<AudioFrame> {
+    ///   - echoCancel: Apple voice processing on the input, which removes what the Mac plays through its output
+    ///     (the call on speakers) from the mic signal. The processed voice is channel 1 of its output (which
+    ///     reports 31 channels with the Babyface input and output devices), so `channel` is ignored.
+    func start(channel: Int, meter: Bool, echoCancel: Bool) throws -> AsyncStream<AudioFrame> {
         let input = engine.inputNode
+        var channel = channel
+        if echoCancel {
+            try input.setVoiceProcessingEnabled(true)
+            // Keep the call and other apps at full volume; by default voice processing turns them down.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            channel = 1
+        }
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
             throw MeetcapError("no microphone input available")
@@ -41,7 +51,8 @@ final class MicCapture {
             throw MeetcapError("--channel \(channel) is out of range: the input has \(inFormat.channelCount) channels")
         }
         let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown device"
-        report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)]")
+        report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)"
+            + (echoCancel ? ", echo cancellation on]" : "]"))
 
         let (stream, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
         self.continuation = continuation

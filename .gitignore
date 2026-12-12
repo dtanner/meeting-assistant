@@ -7,3 +7,4 @@ asks.txt
 Meetings/
 .DS_Store
 dist/
+*.truth

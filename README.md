@@ -7,13 +7,13 @@ Live meeting copilot for Teams and Slack huddles. Audio and transcription stay o
 `meetcap listen` transcribes two streams into one `transcript.txt`:
 
 - `Dan:` lines from the microphone
-- `Call:` lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+). No virtual audio device and no change to the output device are needed
+- `Speaker 1:`, `Speaker 2:`, … lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+) and split by speaker with on-device diarization (Sortformer, up to 4 speakers). No virtual audio device and no change to the output device are needed. `--no-diarize` labels all call lines `Call:` instead
 
 The first run asks to allow meetcap under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 
-Headphones are recommended. With speakers the mic also hears the call; meetcap drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
+Speakers work: echo cancellation (Apple voice processing on the mic) removes whatever the Mac plays, the call included, from the mic signal before transcription, and keeps your voice when you talk over the call. `--no-echo-cancel` turns it off. As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
 
 ### Fallback: BlackHole
 

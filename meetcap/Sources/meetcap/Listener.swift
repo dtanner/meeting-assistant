@@ -19,12 +19,20 @@ struct ListenOptions {
     var vadThreshold: Float = 0.5
     /// End the utterance after this much VAD silence even if the EOU model never confirms.
     var fallbackSilence = 2.0
+    /// Past this length an utterance ends at the next silent VAD chunk, and `maxUtteranceHard` later regardless.
     var maxUtterance = 30.0
+    var maxUtteranceHard = 35.0
+    /// End at a confirmed end-of-utterance only after this much continuous VAD silence. The EOU model can confirm
+    /// during a quick turn change while the next speaker is already talking; cutting there splits a word in two.
+    /// Usually the confirmation itself comes after a longer silence, so this adds no delay.
+    var eouMinSilence = 0.5
     var preroll = 0.5
     /// Print audio level and VAD probability once a second.
     var meter = false
     /// 1-based input channel of the mic (multichannel audio interfaces).
     var channel = 1
+    /// Apple voice processing on the mic: removes what the Mac plays (the call on speakers) from the mic signal.
+    var echoCancel = true
 }
 
 /// Why an utterance ended.
@@ -43,6 +51,8 @@ actor Listener {
     private let asr: AsrManager?
     private let sink: TranscriptSink
     private let source: LineSource
+    /// Splits call utterances into `Speaker N` lines; nil labels every line with `options.speaker`.
+    private let diarizer: CallDiarizer?
 
     private var vadState: VadStreamState
     private var vadPending: [Float] = []
@@ -50,6 +60,9 @@ actor Listener {
 
     private var utterance: [Float]?
     private var utteranceStart = Date()
+    /// Samples of the stream handled so far, and the stream sample the open utterance starts at.
+    private var consumed = 0
+    private var utteranceStartSample = 0
     private var lastVoicedArrival = Date()
     private var silentSamples = 0
 
@@ -63,8 +76,9 @@ actor Listener {
 
     init(
         options: ListenOptions, source: LineSource, vad: VadManager, eou: StreamingEouAsrManager, asr: AsrManager?,
-        sink: TranscriptSink
+        sink: TranscriptSink, diarizer: CallDiarizer? = nil
     ) async throws {
+        self.diarizer = diarizer
         self.options = options
         self.vad = vad
         self.eou = eou
@@ -85,6 +99,8 @@ actor Listener {
 
     /// Ends any open utterance (Ctrl-C / SIGTERM / end of file).
     func flush() async throws {
+        // The stream has ended: diarize the rest so the open utterance's frames are final.
+        await diarizer?.finish()
         if !vadPending.isEmpty, utterance != nil {
             utterance?.append(contentsOf: vadPending)
             try await feedEou(vadPending)
@@ -94,6 +110,7 @@ actor Listener {
     }
 
     private func handle(_ chunk: [Float], arrival: Date) async throws {
+        consumed += chunk.count
         let result = try await vad.processStreamingChunk(chunk, state: vadState, config: .default)
         vadState = result.state
         let voiced = result.probability >= options.vadThreshold
@@ -110,6 +127,7 @@ actor Listener {
             let opening = preroll + chunk
             preroll.removeAll()
             utterance = opening
+            utteranceStartSample = consumed - opening.count
             utteranceStart = arrival.addingTimeInterval(-Double(opening.count) / Double(sampleRate))
             lastVoicedArrival = arrival
             silentSamples = 0
@@ -126,11 +144,13 @@ actor Listener {
             silentSamples += chunk.count
         }
 
-        if await eou.eouDetected {
+        if await eou.eouDetected, Double(silentSamples) >= options.eouMinSilence * Double(sampleRate) {
             try await endUtterance(.eou)
         } else if Double(silentSamples) >= options.fallbackSilence * Double(sampleRate) {
             try await endUtterance(.silence)
-        } else if Double(utterance?.count ?? 0) >= options.maxUtterance * Double(sampleRate) {
+        } else if let length = utterance?.count,
+            Double(length) >= (voiced ? options.maxUtteranceHard : options.maxUtterance) * Double(sampleRate)
+        {
             try await endUtterance(.max)
         }
     }
@@ -162,16 +182,20 @@ actor Listener {
     private func endUtterance(_ reason: EndReason) async throws {
         guard var samples = utterance else { return }
         utterance = nil
+        let utteranceSamples = samples.count
         let eouText = try await eou.finish()
         await eou.reset()
 
         let asrStart = Date()
         var text = eouText
+        var words: [WordTiming] = []
         if options.finalText == .tdt, let asr {
             // TDT needs at least 1 s of audio.
             if samples.count < sampleRate { samples += [Float](repeating: 0, count: sampleRate - samples.count) }
             var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
-            text = try await asr.transcribe(samples, decoderState: &state).text
+            let result = try await asr.transcribe(samples, decoderState: &state)
+            text = result.text
+            words = buildWordTimings(from: result.tokenTimings ?? [])
         }
         let asrSeconds = Date().timeIntervalSince(asrStart)
 
@@ -182,10 +206,62 @@ actor Listener {
                 reason.rawValue))
             return
         }
-        try await sink.line(source: source, start: utteranceStart, end: lastVoicedArrival, speaker: options.speaker, text: text)
+        if let diarizer {
+            try await writeBySpeaker(text: text, words: words, samples: utteranceSamples, diarizer: diarizer)
+        } else {
+            try await sink.line(source: source, start: utteranceStart, end: lastVoicedArrival, speaker: options.speaker, text: text)
+        }
         let latency = Date().timeIntervalSince(lastVoicedArrival)
         if reason != .stop { latencies.append(latency) }
         report(String(format: "  (%@ latency %.2fs, end=%@, asr %.0fms)", options.speaker, latency, reason.rawValue, asrSeconds * 1000))
+    }
+}
+
+extension Listener {
+    /// Writes the utterance as one line per speaker run, labeled `Speaker N` from the diarizer's slot.
+    private func writeBySpeaker(text: String, words: [WordTiming], samples: Int, diarizer: CallDiarizer) async throws {
+        let base = utteranceStartSample
+        // TDT word times run about 0.2 s ahead of the audio (measured against samples/conversation.truth).
+        let shift = 0.2
+        // Only the frames up to the last word matter, not the trailing silence that confirmed the end.
+        let lastWordEnd = words.last.map { base + Int(($0.endTime + shift) * Double(sampleRate)) }
+        await diarizer.waitFor(sample: min(base + samples, lastWordEnd ?? base + samples))
+        func slot(from: TimeInterval, to: TimeInterval) async -> Int? {
+            let lower = base + Int(from * Double(sampleRate))
+            let upper = max(base + Int(to * Double(sampleRate)), lower + 1)
+            let sums = await diarizer.activity(samples: lower..<upper)
+            guard let best = sums.indices.max(by: { sums[$0] < sums[$1] }), sums[best] > 0 else { return nil }
+            return best
+        }
+        func label(_ slot: Int?) async -> String {
+            guard let slot else { return options.speaker }
+            return "Speaker \(await diarizer.speakerNumber(slot: slot))"
+        }
+
+        // Without word timings (EOU text), the whole utterance goes to its dominant speaker.
+        guard !words.isEmpty else {
+            let s = await slot(from: 0, to: Double(samples) / Double(sampleRate))
+            return try await sink.line(
+                source: source, start: utteranceStart, end: lastVoicedArrival, speaker: await label(s), text: text)
+        }
+        var slots: [Int?] = []
+        // A word's end time stretches across any silence after it (to the next token), so judge each word on at most
+        // its first 0.4 s; otherwise a speaker's last word reaches into the next speaker's turn.
+        for word in words {
+            let start = word.startTime + shift
+            slots.append(await slot(from: start, to: start + min(word.endTime - word.startTime, 0.4)))
+        }
+        let runs = speakerRuns(words: words, slots: slots)
+        var labels: [String] = []
+        for run in runs { labels.append(await label(run.slot)) }
+        if runs.count > 1 {
+            report("  (\(options.speaker): split into \(runs.count) speaker runs: \(labels.joined(separator: ", ")))")
+        }
+        for (run, speaker) in zip(runs, labels) {
+            try await sink.line(
+                source: source, start: utteranceStart.addingTimeInterval(run.start),
+                end: utteranceStart.addingTimeInterval(run.end), speaker: speaker, text: run.text)
+        }
     }
 }
 

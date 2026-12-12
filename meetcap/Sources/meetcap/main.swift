@@ -6,13 +6,16 @@ let usage = """
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
       meetcap processes
       meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker Dan] [--call-speaker Call]
-                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--input <audio-file>] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
     takes bundle IDs, which also match their helper processes, or executable names) and appends one
     "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. --input plays a file at real-time
-    pace through one pipeline labeled --speaker instead. A mic line whose words mostly match call speech from
-    the same moment is call audio heard through speakers and is dropped, unless --keep-bleed. Ctrl-C or SIGTERM stops
+    pace through one pipeline labeled --speaker instead. Echo cancellation (Apple voice processing) removes the
+    call playing on speakers from the mic, and --channel no longer applies; --no-echo-cancel turns it off. As a
+    backstop, a mic line whose words mostly match call speech from the same moment is dropped, unless --keep-bleed.
+    Call audio is diarized (Sortformer) into "Speaker 1".."Speaker 4" lines, labeled --call-speaker when no speaker
+    is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
     """
 
@@ -74,7 +77,7 @@ struct Pipeline {
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
-    input: URL?, pidFile: URL?
+    diarize: Bool?, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
     let vad = try await VadManager()
@@ -86,17 +89,22 @@ func listen(
     }
     let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed)
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
-    func makeListener(speaker: String, source: LineSource) async throws -> Listener {
+    func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil) async throws -> Listener {
         let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
         try await eou.loadModels()
         var pipelineOptions = options
         pipelineOptions.speaker = speaker
-        return try await Listener(options: pipelineOptions, source: source, vad: vad, eou: eou, asr: asr, sink: sink)
+        return try await Listener(
+            options: pipelineOptions, source: source, vad: vad, eou: eou, asr: asr, sink: sink, diarizer: diarizer)
     }
 
     var pipelines: [Pipeline] = []
     if let input {
-        pipelines.append(Pipeline(listener: try await makeListener(speaker: options.speaker, source: .file), frames: try fileFrames(input), stop: nil))
+        let diarizer = diarize == true ? try await CallDiarizer() : nil
+        var frames = try fileFrames(input)
+        if let diarizer { frames = diarizer.feeding(frames) }
+        let listener = try await makeListener(speaker: options.speaker, source: .file, diarizer: diarizer)
+        pipelines.append(Pipeline(listener: listener, frames: frames, stop: nil))
     } else {
         if sources.contains("mic") {
             if let reason = await MicCapture.requestPermission() {
@@ -104,13 +112,16 @@ func listen(
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
             let capture = MicCapture()
-            let frames = try capture.start(channel: options.channel, meter: options.meter)
+            let frames = try capture.start(channel: options.channel, meter: options.meter, echoCancel: options.echoCancel)
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
         if sources.contains("call") {
-            let listener = try await makeListener(speaker: callSpeaker, source: .call)
+            let diarizer = diarize != false ? try await CallDiarizer() : nil
+            let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer)
             let capture = CallCapture(apps: callApps, meter: options.meter)
-            pipelines.append(Pipeline(listener: listener, frames: capture.start(), stop: { capture.stop() }))
+            var frames = capture.start()
+            if let diarizer { frames = diarizer.feeding(frames) }
+            pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
     }
     report(String(format: "[models ready in %.1fs]", Date().timeIntervalSince(loadStart)))
@@ -189,6 +200,7 @@ do {
             options.eouDebounceMs = value
         }
         options.meter = args.contains("--meter")
+        options.echoCancel = !args.contains("--no-echo-cancel")
         if let channel = option("--channel", in: args) {
             guard let value = Int(channel), value >= 1 else { fail("bad --channel '\(channel)'") }
             options.channel = value
@@ -201,7 +213,8 @@ do {
         let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? defaultCallApps
         try await listen(
             options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
-            dropBleed: !args.contains("--keep-bleed"), input: input, pidFile: pidFile)
+            dropBleed: !args.contains("--keep-bleed"),
+            diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil, input: input, pidFile: pidFile)
     default:
         fail(usage)
     }

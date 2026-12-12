@@ -1,0 +1,13 @@
+# voice | pause after (s) | text   — rendered by scripts/render-conversation.sh into conversation.wav
+Samantha|0.6|Okay, let's get started. The main thing today is the billing migration and whether we can ship it this sprint.
+Daniel|0.4|I looked at the backfill yesterday. It's about two days of work, mostly the reconciliation job.
+Samantha|0.8|Two days is fine. Do we need anything from the payments team?
+Rishi|0.5|Yes, they have to rotate the webhook secret before we cut over, otherwise the old events keep coming in.
+Daniel|0.3|Right, and I'd rather do the rotation on a Tuesday, not a Friday.
+Rishi|1.0|Agreed. I'll ask them today and post the date in the channel.
+Samantha|0.5|Great. Anything else on billing?
+Daniel|0.6|One question. Are we keeping the old invoices table, or dropping it after the migration?
+Samantha|0.4|Keep it for thirty days, then drop it.
+Rishi|0.8|I can write the cleanup ticket for that.
+Daniel|0.5|Thanks. Then I think we're good on my side.
+Samantha|1.2|Okay, that's everything. Thanks everyone.

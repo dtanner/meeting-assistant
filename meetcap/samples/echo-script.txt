@@ -1,0 +1,6 @@
+# seconds into conversation.wav | line for Dan to say over it; shares no phrases with conversation.txt
+4|My neighbor planted eleven tomato seedlings behind the garage.
+14|The library closes early because of the snow storm.
+24|Please bring a warm jacket and some sandwiches for the hike.
+34|Our train to Chicago leaves from platform seven at noon.
+44|She painted the kitchen yellow and the hallway dark green.

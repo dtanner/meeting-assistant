@@ -2,7 +2,7 @@
 
 Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. Claude only sees transcript text, and only when triggered.
 
-Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12-10. Phase 2 code done 2026-12-10; real Slack huddle test pending (Teams call test moved to Phase 7).
+Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12-10. Phase 2 done 2026-12-11 (Teams call test moved to Phase 7). Phase 3 diarization code done 2026-12-11; needs a real multi-person call.
 
 ## Decisions
 
@@ -11,7 +11,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Call apps | Teams desktop app (`com.microsoft.teams2`) and Slack desktop app (`com.tinyspeck.slackmacgap`); verify bundle IDs in Phase 2 |
 | Audio capture | Mic and call audio stay separate streams. Mic = AVAudioEngine. Call audio = Core Audio process tap (macOS 14.4+, `CATapDescription`) on the Teams/Slack processes. BlackHole is a documented fallback only |
 | ASR | FluidAudio: streaming Parakeet + EOU model for utterance boundaries; Silero VAD |
-| Speakers | Mic lines are always `Dan`. Diarization (Sortformer streaming) runs only on call audio → `Speaker 1/2/...`. Names mapped manually during the meeting ("Speaker 2 is Priya") into `speakers.json` |
+| Speakers | Mic lines are always `Dan`. Diarization (Sortformer streaming) runs only on call audio → `Speaker 1/2/...`. Names come automatically from the call app's window: while a `Speaker N` segment is voiced, meetcap reads the app's active-speaker highlight through macOS Accessibility and votes `Speaker N` → name into `speakers.json` (decided 2026-12-11, replacing manual-only mapping). Dan names people by reference, never by number, since he cannot see which number is whom: "Hey Otto, that was Priya" (the most recent call speaker before the ask), "the one who talked about the backfill is Priya" (Claude finds the line), "that wasn't Marcus, it was Priya" (correction). Claude resolves the reference against the transcript and writes `speakers.json`. These names override automatic ones and cover speakers the window cannot identify (wording changed 2026-12-11) |
 | Triggers | (1) Global hotkey = "mark + listen": a sound plays, then the next mic utterance becomes the instruction to Claude. (2) Wake phrase on the mic stream only, configurable list, default `Hey Otto` (fuzzy match: ASR may write "Auto", "Oddo") |
 | Periodic notes | Every 10 min, a NOTES tick asks Claude to update `notes.md` (decisions, action items, open questions) |
 | Output | Claude Code terminal only |
@@ -100,7 +100,8 @@ Phase 1 results so far (2026-12-10):
 - [x] Handle the app starting or quitting mid-run (re-attach the tap)
 - [x] Speaker bleed: with speakers instead of headphones the mic hears the call. Pick a rule (recommend headphones; optionally drop mic segments that overlap call speech)
 - [x] Write a BlackHole fallback note in the README
-- [ ] Real Slack huddle: both `Dan:` and `Call:` lines
+- [x] Real Slack huddle: both `Dan:` and `Call:` lines (2026-12-11, speakers)
+- [x] Solo echo test during a one-person Slack huddle, on speakers with echo cancellation on: `Dan:` lines hold only Dan's words (2026-12-11; replaces a second two-person huddle, so the check needs no one else)
 - **Done when:** a real Slack huddle produces both `Dan:` and `Call:` lines (the Teams check moved to Phase 7 on 2026-12-10: Teams is not installed on the personal Mac)
 
 Phase 2 results (2026-12-10):
@@ -112,13 +113,31 @@ Phase 2 results (2026-12-10):
 - Tests (`meetcap.app`, `afplay` as the tapped app through the Babyface speakers): call only, the 5 test utterances word for word, latency 1.5–2.0 s. Mic and call together: both sides transcribed; latency median ~2.0 s per side (vs ~1.5 s one pipeline). Two `afplay` runs in a row re-attached each time
 - Bleed rule: headphones recommended; on by default, a mic line is dropped when ≥60% of its words appear in call lines overlapping its time (±2 s). While call audio was voiced near the mic utterance, the mic line waits up to 1.2 s for its call twin; otherwise it is written at once, so with headphones there is no delay unless both talk at once. `--keep-bleed` turns it off. Speaker test: all 4 bled mic lines dropped, call lines kept. A short genuine reply that repeats the call's words at the same moment (both say "yes") would be dropped too
 - BlackHole fallback documented in `README.md`; using it needs a `--call-device` option that is not built
+- Real Slack huddle (2026-12-11, ~10 min, two people, Dan on speakers): the tap attached to Slack and both helpers at once. 39 `Call:` lines, near word-perfect, latency median 1.67 s, p90 2.18 s. `Call:` never contained Dan (the remote side's Slack cancels echo). The mic heard the call loudly: the text filter dropped 9 pure-bleed lines, but most `Dan:` lines mixed both voices and were kept, 11 of 26 ran to the 30 s cap because the mic never went quiet, and one dropped line ended with Dan's own words. Lines written at finish but stamped with their start land out of order in the file; `meet tail` should sort by time
+- Bleed rule changed (Dan, 2026-12-11: no headphones): echo cancellation on the mic is on by default. `AVAudioInputNode.setVoiceProcessingEnabled(true)` with other-audio ducking off; the processed voice is channel 1 (the voice-processing input reports 31 channels with the Babyface FM3 input and Babyface Pro output), so `--channel` does not apply; `--no-echo-cancel` turns it off. Touching `engine.mainMixerNode` made output init fail (-10875); without it, it starts. Test: the test utterances played through the speakers with the text filter off (`--keep-bleed`) produced no `Dan:` bleed lines, while Dan talking over the playback came through clean. The text filter stays on as a backstop
+- Solo echo test (2026-12-11): `meetcap/scripts/echo-test.sh [--huddle] [--robot "MacBook Pro Speakers"]` plays `conversation.wav` through the default output as the fake call while "Dan" says `samples/echo-script.txt` over it, then scores both sides (`echo-score.py`). Without `--robot` it prompts Dan to read the lines. `--robot` uses a synthetic voice on a second output device, which the echo canceller leaves alone. `--huddle` requires Slack to hold the mic at each check during the run. The text bleed filter is off. Results, all `--robot`: during a solo huddle, 46/49 script words (the misses are spelling, "7" for "seven"), 0 call phrases in `Dan:` lines, 141/142 call words, pass twice; no huddle, pass; control with `--no-echo-cancel`, 130 call phrases leaked, fail. Not covered: Dan's real voice over the call, and a remote voice through Slack's own playback with echo cancellation on
+- Slack had released the mic right after meetcap stopped in one run and was back on it under a minute later. Cause unknown; possibly Slack restarting its audio when meetcap's voice processing shuts down. Check on a real call that starting and stopping meetcap does not interrupt the call audio
 
-### Phase 3: Diarization on the call stream
-- [ ] Sortformer streaming diarization on call audio
-- [ ] Merge speaker IDs with ASR segments → `Speaker N:`
+### Phase 3: Diarization and speaker names on the call stream
+- [x] Sortformer streaming diarization on call audio
+- [x] Merge speaker IDs with ASR segments → `Speaker N:`
 - [ ] `speakers.json` mapping; `transcript.txt` keeps raw `Speaker N`, Claude applies the names
 - [ ] Measure accuracy on a 3–4 person call; note crosstalk behavior
-- **Done when:** a multi-person call shows stable speaker labels
+- [ ] Spike: dump the Slack huddle window's Accessibility tree during a huddle (Electron may need `AXManualAccessibility` set on the app) and find the participant list and the active-speaker indicator. Record what is readable
+- [ ] Active-speaker reader: poll the call app's window (Accessibility permission for meetcap.app) and log `(time, name)` while someone is highlighted
+- [ ] Name voting: for each `Speaker N` segment, count which highlighted name overlaps it; once one name leads clearly over several segments, write `Speaker N` → name into `speakers.json`. Manual names from Dan always win
+- [ ] Participant list (names even when nobody is highlighted): from the window if readable; the Slack Web API (huddle message participants) only through an approved route on the work Mac
+- [ ] Teams: repeat the Accessibility spike on the work Mac in Phase 7
+- **Done when:** a multi-person call shows stable speaker labels, and a Slack huddle maps most speakers to their real names without manual input
+
+Phase 3 results so far (2026-12-11):
+- `Diarization.swift`: `CallDiarizer` runs FluidAudio's streaming Sortformer (`balancedV2_1`: 4 speaker slots, 80 ms frames, ~1 s finalization latency; one variant is 230–250 MB, downloaded on first run into `~/Library/Application Support/FluidAudio/Models/sortformer/`) on its own actor. A tee in front of the call listener feeds it every call sample, so a stream sample index means the same moment in both, and the listener can wait for diarization without starving it. On by default for the call stream (`--no-diarize` to turn off); `--diarize` turns it on for an `--input` file
+- Merge: when a call utterance ends, each TDT word (token timings → words) goes to the slot most active during it. Word times run ~0.2 s ahead of the audio and a word's end stretches across the silence after it, so each word is judged on its first 0.4 s, shifted 0.2 s. Words become runs per slot; runs under 1 s and 3 words, or with no active slot, fold into the neighbor nearest in time. Each run is its own `Speaker N` line, numbered by first appearance (Sortformer's slot order is arbitrary). A line with no active slot keeps the `--call-speaker` label. The listener waits only for frames up to the last word, not the trailing silence
+- Level: the tap delivers audio after the system volume (live peak 0.09 where the file peaks 0.89). At that level Sortformer put a new speaker's first turn in another speaker's slot; normalized, it did not. `LevelGain` scales only the diarizer's input toward -20 dBFS speech RMS (0.2 s attack, 3 s release, up to +30 dB)
+- Segmentation fixes found by diarization, apply to mic and call: at a quick turn change the EOU model can confirm while the next speaker is talking, and the cut split a word, which both TDT passes then transcribed ("I'd rather be able to." + "I'd rather do…"). EOU now ends an utterance only after ≥0.5 s of VAD silence (usually already true, so no added delay); the next speaker otherwise stays in the utterance and is split off by speaker. The 30 s cap now waits for a silent chunk, with a hard cut at 35 s. Mic test file: same text and latency as before
+- Test file: `meetcap/samples/conversation.txt` (12 turns, 3 `say` voices, 0.3–1.2 s gaps), rendered by `meetcap/scripts/render-conversation.sh` into `conversation.wav` and `conversation.truth` (turn times; both gitignored). Samantha and Karen are merged by every Sortformer variant (fast/balanced/high-context, v2 and v2.1), so the third voice is Rishi; Fred and Moira split their first turn across two slots
+- Results: file at full level, every turn and every boundary word on the right speaker. Live through the tap (`afplay`, `meetcap.app`) and its 16 kHz dump replayed, and the file at -20 dB: all turns right except, in one of them, the first turn of a new speaker splits mid-turn into another speaker's slot (Sortformer has seconds of history at that point; small input changes move the flip around). Latency with diarization: median ~1.3 s on the conversation (EOU fires after the turn), 2.2 s vs 1.7 s on the single-speaker file, where EOU confirms soon after the last word and the wait is Sortformer's ~1 s lookahead. Using Sortformer's tentative (right-context) predictions for the last words would cut that wait, at some accuracy cost at turn changes; a Phase 6 tuning option
+- Not yet measured: a real 3–4 person call, crosstalk, more than 4 speakers (Sortformer's hard limit: a fifth speaker is merged or missed)
 
 ### Phase 4: Triggers and the event file
 - [ ] Config file load with defaults (`~/.config/meeting-assistant/config.json`)
@@ -130,7 +149,7 @@ Phase 2 results (2026-12-10):
 
 ### Phase 5: `meet` CLI and the Claude Code session
 - [ ] `meet start "purpose" [--model]`: meeting folder, launch meetcap (background, pid file), launch `claude` in the meeting folder with the meeting prompt
-- [ ] Meeting prompt (system prompt or skill): monitor `asks.txt`; on ask, read the transcript tail, notes and speakers, and answer briefly; on notes, update `notes.md`; on stop, write `summary.md`; stay silent otherwise; hand hard questions to an Opus subagent; update `speakers.json` when Dan names someone
+- [ ] Meeting prompt (system prompt or skill): monitor `asks.txt`; on ask, read the transcript tail, notes and speakers, and answer briefly; on notes, update `notes.md`; on stop, write `summary.md`; stay silent otherwise; hand hard questions to an Opus subagent; when Dan names someone by reference ("that was Priya", "the one who talked about X is Priya", "that wasn't Marcus, it was Priya"), resolve it to a `Speaker N` from the transcript, update `speakers.json` (manual names override automatic ones) and confirm in one line which lines it matched
 - [ ] `meet tail --minutes N` helper (applies speaker names)
 - [ ] Claude Code permissions/settings for the meeting folder: allow reads, web search, writes in the folder; ask for external actions
 - [ ] `meet stop`: stop event → wait for summary.md (timeout) → stop meetcap
@@ -150,10 +169,12 @@ Phase 2 results (2026-12-10):
 - [ ] Add Slack/Jira MCP servers with approval required
 - [ ] Re-check Teams bundle ID and tap behavior on the work build of Teams (`meetcap processes` during a call; adjust `--call-apps` if the audio comes from another bundle ID)
 - [ ] Real Teams call produces both `Dan:` and `Call:` lines (moved from Phase 2)
+- [ ] Teams active-speaker and participant reading through Accessibility (from Phase 3)
 
 ## Open risks
 - FluidAudio streaming API names and Sortformer streaming maturity: check against the current repo in Phase 0
 - Process-tap behavior with Teams' audio helper processes
+- Electron/WebView Accessibility trees in Slack and Teams change between releases; the speaker-name reader may break on an app update (manual names remain the fallback)
 - Wake-phrase misrecognition of "Otto"
 - Mic bleed when not using headphones
 - Pro subscription usage limits during personal testing

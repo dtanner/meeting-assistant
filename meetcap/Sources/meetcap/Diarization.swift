@@ -1,0 +1,248 @@
+import FluidAudio
+import Foundation
+
+/// Streaming Sortformer diarization of the call stream: who spoke when, as 4 speaker slots at 80 ms frames.
+///
+/// It is fed every sample the call pipeline sees, in the same order, so a sample index means the same moment in
+/// both. The call listener asks it which slot spoke during each word of a finished utterance. Sortformer
+/// finalizes a frame about 1 s after it is heard, which is shorter than the end-of-utterance wait, so the answer
+/// is usually ready when asked.
+actor CallDiarizer {
+    static let frameSamples = 1280  // 80 ms at 16 kHz
+    /// A slot counts as speaking in a frame at or above this probability.
+    static let activeThreshold: Float = 0.5
+
+    private let diarizer: SortformerDiarizer
+    private let numSpeakers: Int
+    /// Finalized per-frame probabilities, `numSpeakers` per frame, from frame 0 of the stream.
+    private var predictions: [Float] = []
+    private var samplesIn = 0
+    private var waiters: [(frame: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private let feed: AsyncStream<[Float]>.Continuation
+    private var feedTask: Task<Void, Never>?
+
+    /// `Speaker N` numbers by order of first appearance in the transcript, since Sortformer's slot order is not.
+    private var numbers: [Int: Int] = [:]
+
+    var framesFinalized: Int { predictions.count / numSpeakers }
+
+    func speakerNumber(slot: Int) -> Int {
+        if let number = numbers[slot] { return number }
+        let number = numbers.count + 1
+        numbers[slot] = number
+        return number
+    }
+
+    init(config: SortformerConfig = .balancedV2_1) async throws {
+        let models = try await SortformerModels.loadFromHuggingFace(config: config)
+        let timeline = DiarizerTimelineConfig(
+            numSpeakers: config.numSpeakers, frameDurationSeconds: config.frameDurationSeconds, storeSegments: false)
+        diarizer = SortformerDiarizer(config: config, timelineConfig: timeline)
+        diarizer.initialize(models: models)
+        numSpeakers = config.numSpeakers
+        let (stream, continuation) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .unbounded)
+        feed = continuation
+        feedTask = Task { [weak self] in
+            for await samples in stream {
+                await self?.process(samples)
+            }
+        }
+    }
+
+    /// Queues samples without waiting for inference, so the ASR pipeline is never held up by diarization.
+    nonisolated func add(_ samples: [Float]) {
+        feed.yield(samples)
+    }
+
+    /// Passes `frames` through unchanged and feeds each to the diarizer as it arrives. The listener may sit waiting
+    /// for diarization of an utterance's last frames; feeding from here, not from the listener, keeps the diarizer
+    /// getting the audio it needs to get there.
+    nonisolated func feeding(_ frames: AsyncStream<AudioFrame>) -> AsyncStream<AudioFrame> {
+        let (out, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
+        let task = Task {
+            for await frame in frames {
+                add(frame.samples)
+                continuation.yield(frame)
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return out
+    }
+
+    private var gain = LevelGain()
+
+    private func process(_ samples: [Float]) {
+        samplesIn += samples.count
+        do {
+            if let update = try diarizer.process(samples: gain.apply(samples)) {
+                append(update.chunkResult)
+            }
+        } catch {
+            report("diarization failed: \(error)")
+        }
+        resumeWaiters()
+    }
+
+    private func append(_ chunk: DiarizerChunkResult) {
+        // Chunks arrive in order; startFrame is a check against a gap.
+        if chunk.startFrame != framesFinalized {
+            report("  (diarization: chunk at frame \(chunk.startFrame), expected \(framesFinalized))")
+        }
+        predictions.append(contentsOf: chunk.finalizedPredictions)
+    }
+
+    /// Waits until frames up to `sample` are final, or `timeout` passes (then the frames that exist are used).
+    func waitFor(sample: Int, timeout: Duration = .seconds(3)) async {
+        let frame = sample / Self.frameSamples
+        guard frame >= framesFinalized else { return }
+        await withCheckedContinuation { continuation in
+            waiters.append((frame, continuation))
+            Task {
+                try? await Task.sleep(for: timeout)
+                self.timeOut(frame: frame)
+            }
+        }
+    }
+
+    private func timeOut(frame: Int) {
+        guard let index = waiters.firstIndex(where: { $0.frame == frame }) else { return }
+        report("  (diarization: timed out waiting for frame \(frame), have \(framesFinalized))")
+        waiters.remove(at: index).continuation.resume()
+    }
+
+    private func resumeWaiters() {
+        let ready = waiters.filter { $0.frame < framesFinalized }
+        waiters.removeAll { $0.frame < framesFinalized }
+        for waiter in ready { waiter.continuation.resume() }
+    }
+
+    /// Summed probability per slot over the frames of `samples`, counting only frames where the slot is active.
+    func activity(samples range: Range<Int>) -> [Float] {
+        var sums = [Float](repeating: 0, count: numSpeakers)
+        let first = max(0, range.lowerBound / Self.frameSamples)
+        let last = min(framesFinalized, (range.upperBound + Self.frameSamples - 1) / Self.frameSamples)
+        guard first < last else { return sums }
+        for frame in first..<last {
+            for slot in 0..<numSpeakers {
+                let p = predictions[frame * numSpeakers + slot]
+                if p >= Self.activeThreshold { sums[slot] += p }
+            }
+        }
+        return sums
+    }
+
+    /// Drains the remaining audio at shutdown.
+    func finish() async {
+        feed.finish()
+        await feedTask?.value
+        do {
+            if let update = try diarizer.finalizeSession() { append(update.chunkResult) }
+        } catch {
+            report("diarization finalize failed: \(error)")
+        }
+        resumeWaiters()
+    }
+}
+
+/// Slow automatic gain toward a fixed speech level.
+///
+/// The process tap delivers call audio after the system volume, so its level follows the volume setting: at a
+/// moderate volume it peaked at 0.09 where the same file peaks at 0.89. At that level Sortformer put a new speaker's
+/// first turn into another speaker's slot; normalized, it did not. ASR and VAD were unaffected, so only the
+/// diarizer's input is scaled.
+struct LevelGain {
+    /// Target RMS of speech (about -20 dBFS).
+    var target: Float = 0.1
+    var maxGain: Float = 30
+    /// Blocks quieter than this RMS (about -60 dBFS) are silence and leave the level estimate alone.
+    var floor: Float = 0.001
+    /// Time constants of the level estimate: fast when it rises, so a soft first word does not leave a huge gain
+    /// on the speech after it, and slow when it falls, so pauses between words do not pump the gain.
+    var attack: Float = 0.2
+    var release: Float = 3
+    private var level: Float = 0
+
+    mutating func apply(_ samples: [Float]) -> [Float] {
+        guard !samples.isEmpty else { return samples }
+        let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+        if rms > floor {
+            let seconds = rms > level ? attack : release
+            let alpha = min(1, Float(samples.count) / (Float(sampleRate) * seconds))
+            level += alpha * (rms - level)
+        }
+        guard level > 0 else { return samples }
+        let g = min(maxGain, max(1, target / level))
+        return samples.map { min(1, max(-1, $0 * g)) }
+    }
+}
+
+/// One stretch of an utterance attributed to one speaker slot (nil: no slot was active).
+struct SpeakerRun {
+    var slot: Int?
+    var words: [WordTiming]
+    var start: TimeInterval { words.first?.startTime ?? 0 }
+    var end: TimeInterval { words.last?.endTime ?? 0 }
+    var text: String { words.map(\.word).joined(separator: " ") }
+}
+
+/// Splits an utterance's words into runs by speaker slot.
+///
+/// Each word goes to the slot most active during it. Runs too short to trust (under `minRunSeconds` and
+/// `minRunWords`) are folded into a neighbor, as are words no slot claimed, so a brief diarization flicker does not
+/// cut a sentence in two. The neighbor is the one closest in time (a trailing word belongs with the words right
+/// before it, not with the next speaker after a pause), or the longer one when the gaps are about equal.
+func speakerRuns(
+    words: [WordTiming], slots: [Int?], minRunSeconds: TimeInterval = 1.0, minRunWords: Int = 3
+) -> [SpeakerRun] {
+    var runs: [SpeakerRun] = []
+    for (word, slot) in zip(words, slots) {
+        if let last = runs.last, last.slot == slot {
+            runs[runs.count - 1].words.append(word)
+        } else {
+            runs.append(SpeakerRun(slot: slot, words: [word]))
+        }
+    }
+    func isWeak(_ run: SpeakerRun) -> Bool {
+        run.slot == nil || (run.end - run.start < minRunSeconds && run.words.count < minRunWords)
+    }
+    // Fold the weakest run into a neighbor until every run is solid or one run is left.
+    while runs.count > 1, let index = runs.indices.filter({ isWeak(runs[$0]) })
+        .min(by: { runs[$0].words.count < runs[$1].words.count })
+    {
+        let left = index > 0 ? index - 1 : nil
+        let right = index < runs.count - 1 ? index + 1 : nil
+        let target: Int
+        switch (left, right) {
+        case let (l?, r?):
+            let leftGap = runs[index].start - runs[l].end
+            let rightGap = runs[r].start - runs[index].end
+            if abs(leftGap - rightGap) > 0.25 {
+                target = leftGap < rightGap ? l : r
+            } else {
+                target = runs[l].words.count >= runs[r].words.count ? l : r
+            }
+        case let (l?, nil): target = l
+        case let (nil, r?): target = r
+        default: return runs
+        }
+        let run = runs.remove(at: index)
+        let into = target < index ? target : target - 1
+        if target < index {
+            runs[into].words.append(contentsOf: run.words)
+        } else {
+            runs[into].words.insert(contentsOf: run.words, at: 0)
+        }
+        // Neighbors that now share a slot become one run.
+        var merged: [SpeakerRun] = []
+        for r in runs {
+            if let last = merged.last, last.slot == r.slot {
+                merged[merged.count - 1].words.append(contentsOf: r.words)
+            } else {
+                merged.append(r)
+            }
+        }
+        runs = merged
+    }
+    return runs
+}
