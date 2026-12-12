@@ -13,6 +13,8 @@ struct Config: Codable, Equatable {
     var retentionDays = 7
     /// Model of the meeting session (used by `meet`).
     var defaultModel = "claude-sonnet-5-5"
+    /// Folders the meeting session may read without asking (used by `meet`).
+    var codeDirs = ["~/code"]
     /// 1-based mic channel when echo cancellation is off.
     var micChannel = 1
 
@@ -33,6 +35,7 @@ struct Config: Codable, Equatable {
         notesIntervalMinutes = try value(.notesIntervalMinutes, d.notesIntervalMinutes)
         retentionDays = try value(.retentionDays, d.retentionDays)
         defaultModel = try value(.defaultModel, d.defaultModel)
+        codeDirs = try value(.codeDirs, d.codeDirs)
         micChannel = try value(.micChannel, d.micChannel)
     }
 

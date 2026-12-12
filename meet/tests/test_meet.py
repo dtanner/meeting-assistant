@@ -1,0 +1,97 @@
+"""python3 -m unittest discover -s meet/tests"""
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+MEET = Path(__file__).resolve().parent.parent / "meet"
+
+
+class MeetTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "2026-12-11-2350-test"
+        self.dir.mkdir()
+        self.env = dict(os.environ, MEET_DIR=str(self.dir))
+        self.addCleanup(self.tmp.cleanup)
+
+    def meet(self, *args):
+        out = subprocess.run([str(MEET), *args], env=self.env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.splitlines()
+
+    def write(self, text, mode="w"):
+        with open(self.dir / "transcript.txt", mode) as f:
+            f.write(text)
+
+    def test_sorts_and_names(self):
+        self.write("[12:00:05] Speaker 1: b\n[12:00:01] Dan: a\n[12:00:09] Speaker 2: c: d\n[12:00:10] Dan: half")
+        self.meet("name", "Speaker 1", "Priya Shah")
+        self.assertEqual(self.meet("tail", "--all"), [
+            "[12:00:01] Dan: a", "[12:00:05] Priya Shah (Speaker 1): b", "[12:00:09] Speaker 2: c: d"])
+
+    def test_midnight(self):
+        self.write("[23:59:50] Dan: a\n[00:00:03] Dan: c\n[23:59:58] Dan: b\n[00:00:09] Dan: d\n")
+        self.assertEqual([l[-1] for l in self.meet("tail", "--all")], list("abcd"))
+
+    def test_new_prints_each_line_once(self):
+        self.write("[12:00:01] Dan: é\n[12:00:02] Dan: b\n")
+        self.assertEqual(len(self.meet("tail", "--new")), 2)
+        self.assertEqual(self.meet("tail", "--new"), ["(no lines)"])
+        # A line that started earlier but was written later is still new.
+        self.write("[12:00:00] Speaker 1: late\n", "a")
+        self.assertEqual(self.meet("tail", "--new"), ["[12:00:00] Speaker 1: late"])
+
+    def test_minutes(self):
+        now = datetime.now()
+        self.dir = self.dir.rename(self.dir.parent / f"{now - timedelta(minutes=10):%Y-%m-%d-%H%M}-x")
+        self.env["MEET_DIR"] = str(self.dir)
+        self.write(f"[{now - timedelta(minutes=8):%H:%M:%S}] Dan: old\n[{now - timedelta(minutes=1):%H:%M:%S}] Dan: new\n")
+        self.assertEqual([l.split()[-1] for l in self.meet("tail", "--minutes", "3")], ["new"])
+
+    def test_name_keeps_the_rest_and_rejects_other_labels(self):
+        (self.dir / "speakers.json").write_text(json.dumps(
+            {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Al", "source": "auto"}}}))
+        self.meet("name", "Speaker 1", "Priya")
+        saved = json.loads((self.dir / "speakers.json").read_text())
+        self.assertEqual(saved, {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Priya", "source": "manual"}}})
+        bad = subprocess.run([str(MEET), "name", "Dan", "X"], env=self.env, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def watch(self, seconds):
+        p = subprocess.Popen([str(MEET), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
+        time.sleep(seconds)
+        ended = p.poll() is not None
+        p.kill()
+        return p.communicate()[0].splitlines(), ended
+
+    def test_watch_survives_restarts_and_ends_at_stop(self):
+        asks = self.dir / "asks.txt"
+        asks.write_text('{"type":"ask","text":"one"}\n{"type":"ask","te')
+        self.assertEqual(self.watch(1), (['{"type":"ask","text":"one"}'], False))
+        with open(asks, "a") as f:
+            f.write('xt":"two"}\n')
+        self.assertEqual(self.watch(1), (['{"type":"ask","text":"two"}'], False))
+        with open(asks, "a") as f:
+            f.write('{"ts":"x","type":"stop"}\n')
+        self.assertEqual(self.watch(1), (['{"ts":"x","type":"stop"}'], True))
+
+    def test_watch_reports_a_dead_capture(self):
+        sleeper = subprocess.Popen(["sleep", "60"])
+        (self.dir / "meetcap.pid").write_text(str(sleeper.pid))
+        p = subprocess.Popen([str(MEET), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
+        time.sleep(0.6)
+        sleeper.kill()
+        sleeper.wait()
+        time.sleep(0.8)
+        p.kill()
+        lines = p.communicate()[0].splitlines()
+        self.assertEqual([json.loads(l)["type"] for l in lines], ["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

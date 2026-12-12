@@ -2,6 +2,16 @@
 
 Live meeting copilot for Teams and Slack huddles. Audio and transcription stay on the Mac. See `docs/PLAN.md` for the design and build status; full install and usage notes come in Phase 6.
 
+## Running a meeting
+
+Build once with `meetcap/scripts/build-app.sh`, and put `meet` on your PATH: `ln -s "$PWD/meet/meet" ~/.local/bin/meet`.
+
+- `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model
+- `meet stop`, from another terminal, ends the recording and waits for `summary.md`
+- `meet resume` reopens Claude if you closed it while recording
+
+Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya".
+
 ## Call audio
 
 `meetcap listen` transcribes two streams into one `transcript.txt`:

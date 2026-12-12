@@ -43,7 +43,7 @@ meet (CLI)
   tail  → print the last N minutes of transcript (what Claude calls on each ask)
 
 Claude Code session (cwd = meeting folder)
-  Monitor: tail -F asks.txt
+  Monitor: meet watch (each asks.txt event once)
   on ask:   `meet tail --minutes 3` + notes.md + speakers.json → short answer in the terminal
   on notes: update notes.md from transcript since last tick
   on stop:  write summary.md
@@ -160,14 +160,26 @@ Phase 4 results so far (2026-12-11):
 - Dan's voice through the mic (2026-12-11, ~1 min): "Hey Otto." alone armed it, and "Hey Auto use the say command…" became one wake ask with the right text. No hotkey press in that run
 - Test: a scripted `say` stream with a synthetic key press gave the wake ask, the bare-wake ask, the hotkey ask and the notes ticks, and "They ought to ship the auto scaling change" did not trigger
 
+- Deaf mic bug, fixed (2026-12-11): Dan's second run registered four hotkey presses but heard no speech. The mic engine had stopped (no audio thread, not listed as recording); macOS stops an `AVAudioEngine` when the audio setup changes and the app must restart it. Likely trigger: the output device switched (that run's voice-processing input had 17 channels, later ones 31). `MicCapture` now has a watchdog: no buffers for 1.5 s rebuilds the engine on the current devices and logs it. Tested by stopping the engine on purpose (`--test-stop-mic <s>`): audio was back within a few seconds. Not yet tested with a real device switch
+
 ### Phase 5: `meet` CLI and the Claude Code session
-- [ ] `meet start "purpose" [--model]`: meeting folder, launch meetcap (background, pid file), launch `claude` in the meeting folder with the meeting prompt
-- [ ] Meeting prompt (system prompt or skill): monitor `asks.txt`; on ask, read the transcript tail, notes and speakers, and answer briefly; on notes, update `notes.md`; on stop, write `summary.md`; stay silent otherwise; hand hard questions to an Opus subagent; when Dan names someone by reference ("that was Priya", "the one who talked about X is Priya", "that wasn't Marcus, it was Priya"), resolve it to a `Speaker N` from the transcript, update `speakers.json` (manual names override automatic ones) and confirm in one line which lines it matched
-- [ ] `meet tail --minutes N` helper (applies speaker names)
-- [ ] Claude Code permissions/settings for the meeting folder: allow reads, web search, writes in the folder; ask for external actions
-- [ ] `meet stop`: stop event → wait for summary.md (timeout) → stop meetcap
-- [ ] Check that the Monitor tool works with `tail -F` on `asks.txt` and wakes per event
+- [x] `meet start "purpose" [--model]`: meeting folder, launch meetcap (background, pid file), launch `claude` in the meeting folder with the meeting prompt
+- [x] Meeting prompt (system prompt or skill): monitor `asks.txt`; on ask, read the transcript tail, notes and speakers, and answer briefly; on notes, update `notes.md`; on stop, write `summary.md`; stay silent otherwise; hand hard questions to an Opus subagent; when Dan names someone by reference ("that was Priya", "the one who talked about X is Priya", "that wasn't Marcus, it was Priya"), resolve it to a `Speaker N` from the transcript, update `speakers.json` (manual names override automatic ones) and confirm in one line which lines it matched
+- [x] `meet tail --minutes N` helper (applies speaker names)
+- [x] Claude Code permissions/settings for the meeting folder: allow reads, web search, writes in the folder; ask for external actions
+- [x] `meet stop`: stop event → wait for summary.md (timeout) → stop meetcap
+- [x] Check that the Monitor tool works with `tail -F` on `asks.txt` and wakes per event
+- [ ] One real meeting from `~/Meetings`, including the 30-minute monitor restart
 - **Done when:** an end-to-end mock meeting works: ask by hotkey, ask by wake phrase, a notes tick, and stop → summary
+
+Phase 5 results (2026-12-11):
+- `meet/meet` (Python, standard library) and `meet/prompt.md` (the session's instructions). `meet start "purpose" [--model M] [-- listen options]`, `resume`, `stop`, `status`; for the session: `watch`, `tail --minutes N | --new | --all`, `name "Speaker 2" "Priya"`. Tests: `python3 -m unittest discover -s meet/tests`
+- `meet watch` replaces `tail -F asks.txt`: the Monitor tool kills its command after at most 30 minutes, and a restarted `tail` would lose or repeat asks. `watch` saves its position, and also reports when capture dies. The restart is covered by unit tests and by `meet resume`, not yet by a real 30-minute expiry
+- `meet stop` stops capture first and sends the stop event after, the reverse of the order listed above, so the last words are in the transcript the summary is written from
+- Permissions: manual mode with an allow list (the `meet` commands, writing `notes.md` and `summary.md`, web search, subagents), and read access to `codeDirs` from the config (default `~/code`). Everything else asks, including fetching a web page, because the transcript is other people's words and a fetched URL can carry data out
+- Mock meetings with synthetic speech and the real Claude session: wake ask, hotkey ask, notes tick and stop → summary all worked with no permission prompt. An answer appears ~2 s after its event. "That was Priya" named the right speaker, an Opus handoff came back in ~15 s, `meet resume` continued the conversation, and a `touch` outside the meeting folder was held for approval
+- For the Phase 6 cost check: a session starts at ~38k tokens of context before the meeting adds anything, and every request re-reads it (cached). Dan's global plugins and MCP servers are part of that; `--strict-mcp-config` or fewer plugins would shrink it
+- First start in `~/Meetings` shows Claude Code's folder-trust question; accepting it for a parent folder covers the meeting folders below it
 
 ### Phase 6: Retention, cost and polish
 - [ ] Purge raw files older than 7 days on each `meet start`/`meet stop` (optionally also a launchd job)

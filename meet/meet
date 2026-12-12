@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Runs a meeting: capture in the background, Claude Code in this terminal.
+
+  meet start "purpose" [--model M] [-- meetcap listen options]
+  meet resume                        reopen Claude for the running meeting
+  meet stop [--timeout SECONDS]      stop capture, wait for the summary
+  meet status
+
+Used by the Claude session:
+  meet watch                         print each event once, continuing after a restart
+  meet tail --minutes N | --new | --all
+  meet name "Speaker 2" "Priya"
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CAP = HERE.parent / "meetcap"
+APP_SCRIPT = CAP / "scripts/meetcap-app.sh"
+MEETCAP = CAP / "dist/meetcap.app/Contents/MacOS/meetcap"
+ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
+LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ([^:]+): (.*)$")
+
+
+def die(message):
+    sys.exit(f"meet: {message}")
+
+
+# --- the meeting folder
+
+def current():
+    """The meeting this command is about: the session's own folder, else the last one started."""
+    if os.environ.get("MEET_DIR"):
+        return Path(os.environ["MEET_DIR"])
+    try:
+        folder = Path((ROOT / ".current").read_text().strip())
+    except FileNotFoundError:
+        die("no meeting yet; run: meet start \"purpose\"")
+    if not folder.is_dir():
+        die(f"the last meeting's folder is gone: {folder}")
+    return folder
+
+
+def capture_running(folder):
+    try:
+        os.kill(int((folder / "meetcap.pid").read_text()), 0)
+        return True
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        return False
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-") or "meeting"
+
+
+def write_atomic(path, text):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(name, path)
+
+
+# --- transcript
+
+def speaker_names(folder):
+    try:
+        speakers = json.loads((folder / "speakers.json").read_text()).get("speakers", {})
+    except (FileNotFoundError, ValueError, AttributeError):
+        return {}
+    names = {k: v.get("name") if isinstance(v, dict) else v for k, v in speakers.items()}
+    return {k: v for k, v in names.items() if isinstance(v, str) and v}
+
+
+def parse(text, first_day, skip=0):
+    """(time, speaker, text) per line after the first `skip`, by start time. Lines carry no date and land slightly out of order, so a jump
+    back of more than 12 hours is midnight."""
+    rows, day, last = [], first_day, None
+    for line in text.splitlines():
+        m = LINE.match(line)
+        if not m:
+            continue
+        clock = dt.time(int(m[1]), int(m[2]), int(m[3]))
+        at = dt.datetime.combine(day, clock)
+        if last and last - at > dt.timedelta(hours=12):
+            day += dt.timedelta(days=1)
+            at += dt.timedelta(days=1)
+        elif last and at - last > dt.timedelta(hours=12) and day > first_day:
+            at -= dt.timedelta(days=1)  # a late line from before midnight
+        last = max(last, at) if last else at
+        rows.append((at, m[4], m[5]))
+    return sorted(rows[skip:], key=lambda r: r[0])
+
+
+def render(rows, names):
+    return [f"[{at:%H:%M:%S}] {f'{names[who]} ({who})' if who in names else who}: {text}" for at, who, text in rows]
+
+
+def first_day(folder):
+    """The day the meeting started, from the folder name."""
+    m = re.match(r"(\d{4})-(\d\d)-(\d\d)-", folder.name)
+    return dt.date(*map(int, m.groups())) if m else dt.date.today()
+
+
+def complete_lines(path, offset=0):
+    """Text from `offset` up to the last finished line, and the offset after it."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            data = f.read()
+    except FileNotFoundError:
+        return "", offset
+    data = data[: data.rfind(b"\n") + 1]
+    return data.decode("utf-8", "replace"), offset + len(data)
+
+
+def read_offset(path):
+    try:
+        return int(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def cmd_tail(args):
+    folder = current()
+    transcript, mark = folder / "transcript.txt", folder / ".notes-offset"
+    day = first_day(folder)
+    if args.new:
+        # The day count needs the lines before the mark too.
+        text, end = complete_lines(transcript)
+        seen = text.encode()[: read_offset(mark)].decode("utf-8", "replace")
+        rows = parse(text, day, skip=len(parse(seen, day)))
+        write_atomic(mark, str(end))
+    else:
+        rows = parse(complete_lines(transcript)[0], day)
+        if not args.all:
+            since = dt.datetime.now() - dt.timedelta(minutes=args.minutes)
+            rows = [r for r in rows if r[0] >= since]
+    print("\n".join(render(rows, speaker_names(folder))) or "(no lines)")
+
+
+def cmd_name(args):
+    folder = current()
+    path = folder / "speakers.json"
+    try:
+        root = json.loads(path.read_text())
+    except FileNotFoundError:
+        root = {}
+    except ValueError as error:
+        die(f"speakers.json is not valid JSON: {error}")
+    if not re.fullmatch(r"Speaker \d+", args.speaker):
+        die(f"expected \"Speaker N\", got \"{args.speaker}\"")
+    root.setdefault("speakers", {})[args.speaker] = {"name": args.name, "source": "manual"}
+    write_atomic(path, json.dumps(root, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    print(f"{args.speaker} is {args.name}")
+
+
+# --- events
+
+def cmd_watch(args):
+    """Prints each event in asks.txt once. The position is saved, so the Monitor that runs this can expire and be
+    started again without losing or repeating an ask."""
+    folder = current()
+    asks, mark = folder / "asks.txt", folder / ".watch-offset"
+    offset = read_offset(mark)
+    was_running = capture_running(folder)
+    while True:
+        text, end = complete_lines(asks, offset)
+        if text:
+            print(text, end="", flush=True)
+            offset = end
+            write_atomic(mark, str(offset))
+            if any('"type":"stop"' in line for line in text.splitlines()):
+                return
+        running = capture_running(folder)
+        if was_running and not running and not (folder / ".stopping").exists():
+            print(json.dumps({"type": "error", "text": "capture stopped unexpectedly; see meetcap.log"}), flush=True)
+        was_running = running
+        time.sleep(0.3)
+
+
+# --- start, resume, stop
+
+def load_config():
+    out = subprocess.run([str(MEETCAP), "config"], capture_output=True, text=True)
+    if out.returncode:
+        die(out.stderr.strip())
+    return json.loads(out.stdout)
+
+
+def claude_command(folder, purpose, config, model, resume=False):
+    # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
+    allow = [
+        "Bash(meet tail:*)", "Bash(meet name:*)", "Bash(meet watch)", "Monitor(meet watch)", "WebSearch", "Agent",
+        f"Edit(/{folder}/notes.md)", f"Edit(/{folder}/summary.md)",
+    ]
+    command = [
+        "claude", "--model", model, "--permission-mode", "manual", "--name", folder.name,
+        "--settings", json.dumps({"permissions": {"allow": allow}}),
+        "--append-system-prompt", (HERE / "prompt.md").read_text().replace("{purpose}", purpose),
+    ]
+    dirs = [str(Path(d).expanduser()) for d in config["codeDirs"]]
+    dirs = [d for d in dirs if Path(d).is_dir()]
+    if dirs:
+        command += ["--add-dir", *dirs]
+    if resume:
+        command += ["--continue"]
+    return command + ["--", "Start the monitor again." if resume else "Start."]
+
+
+def run_claude(folder, config, meeting, resume=False):
+    env = dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}")
+    command = claude_command(folder, meeting["purpose"], config, meeting["model"], resume)
+    try:
+        subprocess.run(command, cwd=folder, env=env)
+    except FileNotFoundError:
+        print("meet: claude is not installed or not on PATH", file=sys.stderr)
+    if capture_running(folder):
+        print("\nmeet: still recording. `meet resume` reopens Claude; `meet stop` ends the meeting.")
+
+
+def cmd_start(args):
+    if not MEETCAP.exists():
+        die(f"no meetcap.app; run {CAP}/scripts/build-app.sh")
+    config = load_config()
+    ROOT.mkdir(exist_ok=True)
+    if (ROOT / ".current").exists():
+        last = Path((ROOT / ".current").read_text().strip())
+        if capture_running(last):
+            die(f"already recording in {last}; run: meet stop")
+    folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(args.purpose)}"
+    try:
+        folder.mkdir(mode=0o700)
+    except FileExistsError:
+        die(f"{folder} exists already")
+    meeting = {"purpose": args.purpose, "model": args.model or config["defaultModel"]}
+    write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
+    if subprocess.run([str(APP_SCRIPT), "start", str(folder), *args.meetcap_args]).returncode:
+        die("capture did not start")
+    write_atomic(ROOT / ".current", f"{folder}\n")
+    run_claude(folder, config, meeting)
+
+
+def cmd_resume(args):
+    folder = current()
+    if not capture_running(folder):
+        die(f"not recording; the last meeting is {folder}")
+    run_claude(folder, load_config(), json.loads((folder / "meeting.json").read_text()), resume=True)
+
+
+def cmd_stop(args):
+    folder = current()
+    summary = folder / "summary.md"
+    if not capture_running(folder) and (folder / ".stopping").exists() and summary.exists():
+        die(f"already stopped; summary: {summary}")
+    (folder / ".stopping").touch()
+    # Capture ends first, so the last words are in the transcript the summary is written from.
+    if subprocess.run([str(APP_SCRIPT), "stop", str(folder)]).returncode:
+        die("capture did not stop")
+    event = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "type": "stop"}
+    with open(folder / "asks.txt", "a") as f:
+        f.write(json.dumps(event, separators=(",", ":")) + "\n")
+    print("waiting for the summary...")
+    end = time.time() + args.timeout
+    while time.time() < end:
+        if summary.exists() and summary.stat().st_size:
+            print(f"summary: {summary}")
+            return
+        time.sleep(0.5)
+    die(f"no summary after {args.timeout:.0f} s. Is the Claude session still open? The transcript is in {folder}")
+
+
+def cmd_status(args):
+    folder = current()
+    print(f"{'recording' if capture_running(folder) else 'not recording'}: {folder}")
+
+
+def main():
+    argv, extra = sys.argv[1:], []
+    if argv[:1] == ["start"] and "--" in argv:
+        split = argv.index("--")
+        argv, extra = argv[:split], argv[split + 1:]
+    parser = argparse.ArgumentParser(prog="meet", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    p = sub.add_parser("start")
+    p.add_argument("purpose")
+    p.add_argument("--model")
+    sub.add_parser("resume")
+    p = sub.add_parser("stop")
+    p.add_argument("--timeout", type=float, default=180)
+    sub.add_parser("status")
+    sub.add_parser("watch")
+    p = sub.add_parser("tail")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--minutes", type=float)
+    g.add_argument("--new", action="store_true")
+    g.add_argument("--all", action="store_true")
+    p = sub.add_parser("name")
+    p.add_argument("speaker")
+    p.add_argument("name")
+    args = parser.parse_args(argv)
+    args.meetcap_args = extra
+    globals()[f"cmd_{args.command}"](args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
