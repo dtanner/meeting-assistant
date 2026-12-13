@@ -145,12 +145,12 @@ Phase 3 results so far (2026-12-11):
 
 ### Phase 4: Triggers and the event file
 - [x] Config file load with defaults (`~/.config/meeting-assistant/config.json`)
-- [ ] Global hotkey (Carbon `RegisterEventHotKey`, which needs no Accessibility permission). On press: play a sound and capture the next mic utterance as `ask` text, with a timeout
+- [x] Global hotkey (Carbon `RegisterEventHotKey`, which needs no Accessibility permission). On press: play a sound and capture the next mic utterance as `ask` text, with a timeout
 - [x] Wake-phrase match on mic lines (configurable list, fuzzy). The text after the phrase becomes the ask; if empty, the next utterance does
 - [x] 10-minute `notes` ticks
 - [x] JSON-lines writer for `asks.txt`
 - [x] Real voice: Dan asks by wake phrase (2026-12-11)
-- [ ] Real use: Dan asks by hotkey, and a 10-minute normal conversation shows no false trigger
+- [ ] Real use: Dan asks by hotkey (done 2026-12-12, two asks in a solo run), and a 10-minute normal conversation shows no false trigger
 - **Done when:** a hotkey press or "Hey Otto, …" produces the right `ask` event, and no false triggers show up in a 10-minute normal conversation
 
 Phase 4 results so far (2026-12-11):
@@ -170,12 +170,12 @@ Phase 4 results so far (2026-12-11):
 - [x] Claude Code permissions/settings for the meeting folder: allow reads, web search, writes in the folder; ask for external actions
 - [x] `meet stop`: stop event → wait for summary.md (timeout) → stop meetcap
 - [x] Check that the Monitor tool works with `tail -F` on `asks.txt` and wakes per event
-- [ ] One real meeting from `~/Meetings`, including the 30-minute monitor restart
+- [ ] One real meeting from `~/Meetings` (the 30-minute monitor restart passed in a solo run, 2026-12-12)
 - **Done when:** an end-to-end mock meeting works: ask by hotkey, ask by wake phrase, a notes tick, and stop → summary
 
 Phase 5 results (2026-12-11):
 - `meet/meet` (Python, standard library) and `meet/prompt.md` (the session's instructions). `meet start "purpose" [--model M] [-- listen options]`, `resume`, `stop`, `status`; for the session: `watch`, `tail --minutes N | --new | --all`, `name "Speaker 2" "Priya"`. Tests: `python3 -m unittest discover -s meet/tests`
-- `meet watch` replaces `tail -F asks.txt`: the Monitor tool kills its command after at most 30 minutes, and a restarted `tail` would lose or repeat asks. `watch` saves its position, and also reports when capture dies. The restart is covered by unit tests and by `meet resume`, not yet by a real 30-minute expiry
+- `meet watch` replaces `tail -F asks.txt`: the Monitor tool kills its command after at most 30 minutes, and a restarted `tail` would lose or repeat asks. `watch` saves its position, and also reports when capture dies. The restart is covered by unit tests, by `meet resume`, and by a real expiry (solo run, 2026-12-12): Claude restarted the monitor 1 s after the expiry notice, and a hotkey ask 3 min later arrived once. No event fell inside the gap itself
 - `meet stop` stops capture first and sends the stop event after, the reverse of the order listed above, so the last words are in the transcript the summary is written from
 - Permissions: manual mode with an allow list (the `meet` commands, writing `notes.md` and `summary.md`, web search, subagents), and read access to `codeDirs` from the config (default `~/code`). Everything else asks, including fetching a web page, because the transcript is other people's words and a fetched URL can carry data out
 - Mock meetings with synthetic speech and the real Claude session: wake ask, hotkey ask, notes tick and stop → summary all worked with no permission prompt. An answer appears ~2 s after its event. "That was Priya" named the right speaker, an Opus handoff came back in ~15 s, `meet resume` continued the conversation, and a `touch` outside the meeting folder was held for approval
@@ -192,6 +192,7 @@ Phase 5 results (2026-12-11):
 Phase 6 results so far (2026-12-11):
 - Purge: `meet start` and `meet stop` (after the summary) delete `transcript.txt`, `asks.txt` and also `meetcap.log`, because the log repeats every transcript line. Age is the last write to any of the three. Only folders with a `meeting.json` count, so hand-made test folders are left alone. No launchd job, so nothing is purged between meetings
 - Not covered by the purge: Claude Code's own session files under `~/.claude/projects` hold the transcript lines Claude read, for 30 days by default
+- Solo run cost (2026-12-12, 34 min, Sonnet 5.5, 2 asks, 3 notes ticks, summary, 11 transcript lines), from the session file: 22 requests, 1,134,489 cache-read, 57,562 cache-write (1 h), 1,878 output tokens, about $0.36 at API list prices. About $0.21 of it is loading the ~52k-token starting context
 - The cost check and tuning wait for a real meeting
 
 ### Phase 6b: Build and release pipeline
