@@ -104,11 +104,13 @@ jobs:
 
       - name: Update the Homebrew cask
         env:
+          GH_TOKEN: ${{ github.token }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
           key="$RUNNER_TEMP/tap-key"
           (umask 077; printf '%s\n' "$TAP_DEPLOY_KEY" > "$key")
-          gh_key=$(curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[]' | sed 's/^/github.com /')
+          # gh sends the token: runners share the rate limit for anonymous requests and can get a 403.
+          gh_key=$(gh api meta --jq '.ssh_keys[] | "github.com " + .')
           printf '%s\n' "$gh_key" > "$RUNNER_TEMP/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
           git clone git@github.com:dtanner/homebrew-tap.git "$RUNNER_TEMP/tap"
