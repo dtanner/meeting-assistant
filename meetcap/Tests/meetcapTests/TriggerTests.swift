@@ -144,6 +144,20 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
     #expect(config == expected)
 }
 
+@Test func foldersAndTerminalAreChecked() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Data(#"{"folders": [{"name": "A", "path": "~/a"}], "terminal": ["tab", "{script}"]}"#.utf8).write(to: url)
+    let config = try Config.load(from: url)
+    #expect(config.folders == [Config.Folder(name: "A", path: "~/a")])
+    #expect(config.terminal == ["tab", "{script}"])
+    for bad in [#"{"folders": [{"name": "A", "path": "a"}, {"name": "a", "path": "b"}]}"#, #"{"folders": [{"name": "A"}]}"#,
+                #"{"folders": [{"name": "", "path": "a"}]}"#, #"{"terminal": []}"#, #"{"terminal": ["tab"]}"#] {
+        try Data(bad.utf8).write(to: url)
+        #expect(throws: MeetcapError.self) { try Config.load(from: url) }
+    }
+}
+
 @Test func userNameMustFitATranscriptLine() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
     defer { try? FileManager.default.removeItem(at: url) }

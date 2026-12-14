@@ -113,10 +113,144 @@ class MeetTest(unittest.TestCase):
 
     def test_prompt_names_the_user(self):
         config = {"userName": "Ana", "codeDirs": []}
-        command = self.load().claude_command(self.dir, "plan {user}", config, "m")
+        command = self.load().claude_command(self.dir, config, {"purpose": "plan {user}", "model": "m"})
         prompt = command[command.index("--append-system-prompt") + 1]
         self.assertIn("You are Ana's assistant in a live meeting. Purpose: plan {user}\n", prompt)
         self.assertNotIn("{purpose}", prompt)
+        self.assertNotIn("{code}", prompt)
+        self.assertNotIn("--add-dir", command)
+
+    def test_repo_here(self):
+        module = self.load()
+        self.addCleanup(os.chdir, os.getcwd())
+        home = Path(self.tmp.name).resolve() / "home"
+        repo = home / "code/app"
+        (repo / "src").mkdir(parents=True)
+        module.Path = type("FakePath", (type(Path()),), {"home": classmethod(lambda cls: cls(home))})
+        os.chdir(repo / "src")
+        self.assertIsNone(module.repo_here())
+        subprocess.run(["git", "init", "-q", str(home)], check=True)  # dotfiles
+        self.assertIsNone(module.repo_here())
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        self.assertEqual(module.repo_here(), str(repo))
+
+    def test_claude_gets_the_code_folder(self):
+        module = self.load()
+        code = self.dir.parent / "code"
+        repo = code / "app"
+        repo.mkdir(parents=True)
+        config = {"userName": "Ana", "codeDirs": [str(code)]}
+        meeting = {"purpose": "p", "model": "m", "codeDir": str(repo)}
+        command = module.claude_command(self.dir, config, meeting)
+        at = command.index("--add-dir")
+        self.assertEqual(command[at + 1:at + 4], [str(repo), str(code), "--"])
+        self.assertIn(f"about the code in `{repo}`", command[command.index("--append-system-prompt") + 1])
+        self.assertEqual(module.claude_env(self.dir)["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"], "1")
+
+    def test_chosen_folder(self):
+        config = {"folders": [{"name": "Billing", "path": str(self.dir)}, {"name": "Gone", "path": "/no/such"}]}
+
+        def chosen(folder):
+            return self.load().chosen_folder(types.SimpleNamespace(folder=folder), config)
+
+        self.assertEqual(chosen("billing"), (self.dir, "Billing"))
+        self.assertEqual(chosen(str(self.dir)), (self.dir.resolve(), self.dir.name))
+        self.assertEqual(chosen(None), (None, None))
+        for name, says in [("Other", "Billing, Gone"), ("Gone", "/no/such")]:
+            with self.assertRaisesRegex(SystemExit, says):
+                chosen(name)
+
+    def open_tab(self, terminal, folder="It's {folder}"):
+        """What `meet open` runs: the terminal command's arguments, and the arguments its script gives `meet`."""
+        base = Path(self.tmp.name).resolve()
+        here = base / "it's here"
+        here.mkdir()
+        fake = here / "meet"
+        fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "$PWD" > "{base}/started"\n')
+        bin = base / "bin"
+        bin.mkdir()
+        # Both fake terminals record their arguments and run the script, which is their last argument.
+        for name in ("tab", "open"):
+            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{base}/opened"\nfor s; do :; done\nexec "$s"\n')
+            (bin / name).chmod(0o755)
+        fake.chmod(0o755)
+        module = self.load()
+        module.HERE, module.MEETCAP, module.ROOT = here, fake, base / "none"
+        module.load_config = lambda: {"folders": [{"name": "It's {folder}", "path": str(self.dir)}], "terminal": terminal}
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin}:{path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            module.cmd_open(types.SimpleNamespace(folder=folder))
+        opened = (base / "opened").read_text().splitlines()
+        self.assertFalse(Path(opened[-1]).exists(), "the script deletes itself")
+        return opened[:-1], err.getvalue(), (base / "started").read_text().splitlines()
+
+    def test_open_fills_in_the_terminal_command(self):
+        opened, err, started = self.open_tab(["tab", "--dir", "{folder}", "--name={name}", "--", "{script}"])
+        self.assertEqual(opened, ["tab", "--dir", str(self.dir), "--name=It's {folder}", "--"])
+        self.assertEqual(err, "")
+        self.assertEqual(started[:-1], ["start", "--folder", "It's {folder}"])
+
+    def test_open_a_path(self):
+        started = self.open_tab(["tab", "{script}"], folder=str(self.dir))[2]
+        self.assertEqual(started[:-1], ["start", "--folder", str(self.dir.resolve())])
+
+    def test_open_without_a_folder_starts_outside_any_repo(self):
+        opened, _, started = self.open_tab(["tab", "{folder}", "{name}", "{script}"], folder=None)
+        self.assertEqual(opened, ["tab", str(Path.home()), "Meeting"])
+        self.assertEqual(started, ["start", str(Path.home())])
+
+    def test_open_falls_back_to_terminal(self):
+        opened, err, _ = self.open_tab(["no-such-terminal", "{script}"])
+        self.assertEqual(opened, ["open", "-a", "Terminal"])
+        self.assertIn("no-such-terminal", err)
+
+    def test_folder_add_and_remove(self):
+        module = self.load()
+        base = Path(self.tmp.name).resolve()
+        # Like `meetcap config --config <file>`: fails on broken JSON and on a setting it rejects.
+        module.MEETCAP = base / "meetcap"
+        module.MEETCAP.write_text("""#!/usr/bin/env python3
+import json, sys
+config = json.load(open(sys.argv[3]))
+sys.exit("rejected") if config.get("hotkey") == "bad" else print(json.dumps({"retentionDays": 7}))
+""")
+        module.MEETCAP.chmod(0o755)
+        real = base / "dotfiles.json"
+        module.CONFIG = base / "new/config.json"
+
+        def saved(action, name, path=None):
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.cmd_folder(types.SimpleNamespace(action=action, name=name, path=path))
+
+        saved("add", " It's  é ", str(self.dir))
+        self.assertEqual(json.loads(module.CONFIG.read_text()), {"folders": [{"name": "It's é", "path": str(self.dir)}]})
+
+        module.CONFIG = base / "link.json"
+        module.CONFIG.symlink_to(real)
+        before = {"later": {"x": [1]}, "hotkey": "f13", "folders": [{"name": "A  b", "path": "~/a", "note": 1}]}
+        real.write_text(json.dumps(before))
+        real.chmod(0o640)
+        saved("add", "C", str(self.dir))
+        saved("remove", "c")
+        self.assertEqual(json.loads(real.read_text()), before)
+        self.assertTrue(module.CONFIG.is_symlink())
+        self.assertEqual(real.stat().st_mode & 0o777, 0o640)
+        for action, name, path in [("add", "a b", "/no/such"), ("add", " ", str(self.dir)), ("add", "-x", str(self.dir)),
+                                     ("remove", "Z", None)]:
+            with self.assertRaises(SystemExit):
+                saved(action, name, path)
+        self.assertEqual(json.loads(real.read_text()), before)
+        saved("remove", "A  b")
+        self.assertEqual(json.loads(real.read_text())["folders"], [])
+
+        for broken in ["{ not json", '{"hotkey": "bad"}']:
+            real.write_text(broken)
+            with self.assertRaises(SystemExit):
+                saved("add", "C", str(self.dir))
+            self.assertEqual(real.read_text(), broken)
+        self.assertEqual([f.name for f in base.iterdir() if f.name.startswith(".")], [])
 
     def ending(self, writes_on_call):
         """The module with a fake capture script, and a fake claude that writes the summary on its n-th call."""

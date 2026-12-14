@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Runs a meeting: capture in the background, Claude Code in this terminal.
 
-  meet start "purpose" [--model M] [-- meetcap listen options]
+  meet start ["purpose"] [--folder NAME_OR_PATH] [--model M] [-- meetcap listen options]
+                                     Claude gets the CLAUDE.md and skills of the folder, or else of the git repo it
+                                     is run in. NAME is a saved folder
+  meet open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
+  meet folder add NAME PATH          save a folder you often have meetings about
+  meet folder remove NAME            forget it; the folder itself and its meetings stay
   meet resume                        reopen Claude for the running meeting
   meet stop [--timeout SECONDS]      stop capture, wait for the summary
   meet stop --no-wait                stop capture; the Claude session writes the summary
@@ -21,6 +26,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -36,6 +42,7 @@ else:
     APP, APP_SCRIPT = CAP / "dist/Meeting Assistant.app", CAP / "scripts/meetcap-app.sh"
 MEETCAP = APP / "Contents/MacOS/meetcap"
 ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
+CONFIG = Path.home() / ".config/meeting-assistant/config.json"
 # What was said, word for word. meetcap.log repeats every transcript line.
 RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
 LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ([^:]+): (.*)$")
@@ -199,8 +206,8 @@ def cmd_watch(args):
 
 # --- start, resume, stop
 
-def load_config():
-    out = subprocess.run([str(MEETCAP), "config"], capture_output=True, text=True)
+def load_config(path=None):
+    out = subprocess.run([str(MEETCAP), "config", *(["--config", str(path)] if path else [])], capture_output=True, text=True)
     if out.returncode:
         die(out.stderr.strip())
     config = json.loads(out.stdout)
@@ -227,19 +234,99 @@ def purge(days):
         print(f"purged the raw transcript of {folder}")
 
 
-def claude_command(folder, purpose, config, model, prompt="Start.", resume=False, once=False):
+def repo_here():
+    """The git repo this was run in, if any. A repo that holds the home folder (dotfiles) doesn't count."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    top = out.stdout.strip()
+    if out.returncode or not top or Path.home().resolve().is_relative_to(Path(top).resolve()):
+        return None
+    return top
+
+
+def chosen_folder(args, config):
+    """The path and name picked with --folder, else (None, None)."""
+    if not args.folder:
+        return None, None
+    saved = {f["name"].lower(): f for f in config["folders"]}.get(args.folder.lower())
+    if saved:
+        path, name = Path(saved["path"]).expanduser(), saved["name"]
+    else:
+        path = Path(args.folder).expanduser().resolve()
+        name = path.name or str(path)
+    if not path.is_dir():
+        names = ", ".join(f["name"] for f in config["folders"]) or "none"
+        die(f"no such folder: {path}" if saved else f"\"{args.folder}\" is not a folder or a saved one. Saved: {names}")
+    return path, name
+
+
+def edit_folders(edit):
+    """Rewrites the saved folders in the config file. Everything else in it stays, unknown keys included, and a file
+    meetcap rejects is never written over."""
+    path = CONFIG.resolve()  # a link into a dotfiles repo stays a link
+    root = {}
+    if path.exists():
+        load_config(path)
+        root = json.loads(path.read_text())
+    root["folders"] = edit(root.get("folders") or [])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, draft = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(root, indent=2, ensure_ascii=False) + "\n")
+        load_config(draft)
+        os.chmod(draft, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        os.replace(draft, path)
+    finally:
+        Path(draft).unlink(missing_ok=True)
+
+
+def cmd_folder(args):
+    name = " ".join(args.name.split())
+
+    def add(folders):
+        if not name or name.startswith("-"):
+            die("a saved folder needs a name that doesn't start with \"-\"")
+        if any(f["name"].lower() == name.lower() for f in folders):
+            die(f"there is already a saved folder \"{name}\"")
+        path = Path(os.path.abspath(Path(args.path).expanduser()))  # links in it stay as they are
+        if not path.is_dir():
+            die(f"no such folder: {path}")
+        home = Path.home()
+        short = f"~/{path.relative_to(home)}" if path != home and path.is_relative_to(home) else str(path)
+        return folders + [{"name": name, "path": short}]
+
+    def remove(folders):
+        # As typed, not tidied: a name written by hand may hold two spaces.
+        kept = [f for f in folders if f["name"].lower() != args.name.lower()]
+        if len(kept) == len(folders):
+            die(f"no saved folder \"{args.name}\"")
+        return kept
+
+    edit_folders(add if args.action == "add" else remove)
+    print(f"saved {name}" if args.action == "add" else f"removed {args.name}")
+
+
+def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=False):
     # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
     allow = [
         "Bash(meet tail:*)", "Bash(meet name:*)", "Bash(meet watch)", "Monitor(meet watch)",
         "Bash(meet stop --no-wait)", "WebSearch", "Agent",
         f"Edit(/{folder}/notes.md)", f"Edit(/{folder}/summary.md)",
     ]
+    code = meeting.get("codeDir")
+    about = f"This meeting is about the code in `{code}`. Questions about code mean that unless they say otherwise." if code else ""
+    text = (HERE / "prompt.md").read_text().replace("{user}", config["userName"]).replace("{code}", about)
     command = [
-        "claude", "--model", model, "--permission-mode", "manual", "--name", folder.name,
+        "claude", "--model", meeting["model"], "--permission-mode", "manual", "--name", folder.name,
         "--settings", json.dumps({"permissions": {"allow": allow}}),
-        "--append-system-prompt", (HERE / "prompt.md").read_text().replace("{user}", config["userName"]).replace("{purpose}", purpose),
+        "--append-system-prompt", text.replace("{purpose}", meeting["purpose"]),
     ]
-    dirs = [str(Path(d).expanduser()) for d in config["codeDirs"]]
+    # Claude keeps running in the meeting folder. An added folder brings its skills and CLAUDE.md (see claude_env), but
+    # not its permissions or hooks, so it can't loosen the list above.
+    dirs = ([code] if code else []) + [str(Path(d).expanduser()) for d in config["codeDirs"]]
     dirs = [d for d in dirs if Path(d).is_dir()]
     if dirs:
         command += ["--add-dir", *dirs]
@@ -251,12 +338,13 @@ def claude_command(folder, purpose, config, model, prompt="Start.", resume=False
 
 
 def claude_env(folder):
-    return dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}")
+    return dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}",
+                CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD="1")
 
 
 def run_claude(folder, config, meeting, resume=False):
     prompt = "Start the monitor again." if resume else "Start."
-    command = claude_command(folder, meeting["purpose"], config, meeting["model"], prompt, resume)
+    command = claude_command(folder, config, meeting, prompt, resume)
 
     def hang_up(*_):
         # The terminal window was closed. `finish` gets its own session, so it outlives this one.
@@ -315,7 +403,7 @@ def finish(folder, config, meeting):
               "for: run `meet tail --all` and write summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
-        command = claude_command(folder, meeting["purpose"], config, meeting["model"], prompt, resume, once=True)
+        command = claude_command(folder, config, meeting, prompt, resume, once=True)
         try:
             subprocess.run(command, cwd=folder, env=claude_env(folder), stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, timeout=300)
@@ -333,22 +421,67 @@ def cmd_finish(args):
     finish(folder, load_config(), json.loads((folder / "meeting.json").read_text()))
 
 
-def cmd_start(args):
+def check_can_start():
     if not MEETCAP.exists():
         die(f"no Meeting Assistant.app; run {CAP}/scripts/build-app.sh")
-    config = load_config()
-    ROOT.mkdir(exist_ok=True)
     if (ROOT / ".current").exists():
         last = Path((ROOT / ".current").read_text().strip())
         if capture_running(last):
             die(f"already recording in {last}; run: meet stop")
+
+
+def cmd_open(args):
+    check_can_start()
+    config = load_config()
+    path, name = chosen_folder(args, config)
+    if path:
+        saved = args.folder.lower() in [f["name"].lower() for f in config["folders"]]
+        before, command = "", ["start", "--folder", name if saved else str(path)]
+    else:
+        # Away from any repo the terminal may open in, which `meet start` would take as the folder.
+        before, command = "cd\n", ["start"]
+        path, name = Path.home(), "Meeting"
+    # The terminal gets a script, because that is the one thing every terminal can open without extra permissions.
+    fd, script = tempfile.mkstemp(prefix="meet-", suffix=".command")
+    with os.fdopen(fd, "w") as f:
+        root = f"export MEET_ROOT={shlex.quote(str(ROOT))}\n" if os.environ.get("MEET_ROOT") else ""
+        f.write(f'#!/bin/sh\nrm -f "$0"\n{root}{before}exec {shlex.join([str(HERE / "meet"), *command])}\n')
+    os.chmod(script, 0o700)
+    values = {"{script}": script, "{folder}": str(path), "{name}": name}
+    command = [re.sub(r"\{(script|folder|name)\}", lambda m: values[m[0]], part) for part in config["terminal"]]
+    command[0] = os.path.expanduser(command[0])
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        problem = out.stderr.strip() or f"exit code {out.returncode}" if out.returncode else None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        problem = str(error)
+    if problem is None:
+        return
+    # A meeting about to begin matters more than which terminal it is in.
+    print(f"meet: the `terminal` command in the config file failed ({problem}); using Terminal", file=sys.stderr)
+    if Path(script).exists() and subprocess.run(["open", "-a", "Terminal", script]).returncode:
+        die("could not open a terminal")
+
+
+def cmd_start(args):
+    check_can_start()
+    config = load_config()
+    path, name = chosen_folder(args, config)
+    code = str(path) if path else repo_here()
+    purpose = args.purpose or name or (Path(code).name if code else "Meeting")
+    ROOT.mkdir(exist_ok=True)
     purge(config["retentionDays"])
-    folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(args.purpose)}"
+    folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(purpose)}"
     try:
         folder.mkdir(mode=0o700)
     except FileExistsError:
         die(f"{folder} exists already")
-    meeting = {"purpose": args.purpose, "model": args.model or config["defaultModel"]}
+    meeting = {"purpose": purpose, "model": args.model or config["defaultModel"]}
+    if not args.purpose:
+        meeting["unnamed"] = True  # the menu bar app then lists it by the heading of its summary
+    if code:
+        meeting["codeDir"] = code
+        print(f"folder: {code}")
     write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
     if subprocess.run([str(APP_SCRIPT), "start", str(folder), *args.meetcap_args]).returncode:
         die("capture did not start")
@@ -410,8 +543,15 @@ def main():
     parser = argparse.ArgumentParser(prog="meet", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     p = sub.add_parser("start")
-    p.add_argument("purpose")
+    p.add_argument("purpose", nargs="?")
     p.add_argument("--model")
+    p.add_argument("--folder")
+    sub.add_parser("open").add_argument("--folder")
+    actions = sub.add_parser("folder").add_subparsers(dest="action", required=True, metavar="add|remove")
+    p = actions.add_parser("add")
+    p.add_argument("name")
+    p.add_argument("path")
+    actions.add_parser("remove").add_argument("name")
     sub.add_parser("resume")
     p = sub.add_parser("stop")
     p.add_argument("--timeout", type=float, default=180)

@@ -2,6 +2,12 @@ import Foundation
 
 /// `~/.config/meeting-assistant/config.json`. Every key is optional; a missing file means all defaults.
 struct Config: Codable, Equatable {
+    /// A folder you often have meetings about.
+    struct Folder: Codable, Equatable {
+        var name: String
+        var path: String
+    }
+
     /// Your name, as the speaker of the mic lines. Defaults to the first name of the macOS account.
     var userName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
     var wakePhrases = ["Hey Otto"]
@@ -22,6 +28,11 @@ struct Config: Codable, Equatable {
     var defaultModel = "claude-sonnet-5-5"
     /// Folders the meeting session may read without asking (used by `meet`).
     var codeDirs = ["~/code"]
+    /// Listed under Start Meeting in the menu bar app, and found by name by `meet start --folder`.
+    var folders: [Folder] = []
+    /// The command that opens a terminal tab for a meeting started from the menu (used by `meet open`). `{script}` is
+    /// the script to run in it, `{folder}` the meeting's folder, `{name}` its name.
+    var terminal = ["open", "-a", "Terminal", "{script}"]
     /// 1-based mic channel when echo cancellation is off.
     var micChannel = 1
 
@@ -47,6 +58,8 @@ struct Config: Codable, Equatable {
         retentionDays = try value(.retentionDays, d.retentionDays)
         defaultModel = try value(.defaultModel, d.defaultModel)
         codeDirs = try value(.codeDirs, d.codeDirs)
+        folders = try value(.folders, d.folders)
+        terminal = try value(.terminal, d.terminal)
         micChannel = try value(.micChannel, d.micChannel)
     }
 
@@ -64,6 +77,11 @@ struct Config: Codable, Equatable {
         guard config.notesIntervalMinutes >= 0 else { throw MeetcapError("\(url.path): notesIntervalMinutes is negative") }
         guard min(config.callEndedReminderMinutes, config.quietReminderMinutes, config.longMeetingReminderHours) >= 0
         else { throw MeetcapError("\(url.path): a reminder time is negative") }
+        let names = config.folders.map { $0.name.lowercased() }
+        guard Set(names).count == names.count, !names.contains(""), !config.folders.contains(where: \.path.isEmpty)
+        else { throw MeetcapError("\(url.path): every folder needs a name of its own and a path") }
+        guard config.terminal.first?.isEmpty == false, config.terminal.contains(where: { $0.contains("{script}") })
+        else { throw MeetcapError("\(url.path): terminal has no {script}") }
         guard config.micChannel >= 1 else { throw MeetcapError("\(url.path): micChannel starts at 1") }
         return config
     }

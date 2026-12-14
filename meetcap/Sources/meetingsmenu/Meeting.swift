@@ -29,12 +29,24 @@ struct Meeting: Equatable {
         let parts = DateComponents(year: Int(match.1), month: Int(match.2), day: Int(match.3), hour: Int(match.4), minute: Int(match.5))
         guard let start = gregorian.date(from: parts) else { return nil }
 
-        struct Info: Decodable { var purpose: String? }
-        let purpose = (try? JSONDecoder().decode(Info.self, from: info))?.purpose?
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        struct Info: Decodable { var purpose: String?; var unnamed: Bool? }
+        let decoded = try? JSONDecoder().decode(Info.self, from: info)
+        var purpose = decoded?.purpose?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        // Started from the menu, the purpose is only the folder's name, the same for all its meetings.
+        if decoded?.unnamed == true, let heading = Meeting.heading(folder.appendingPathComponent("summary.md")) {
+            purpose = heading
+        }
         self.folder = folder
         self.start = start
         title = purpose.isEmpty ? match.6.replacingOccurrences(of: "-", with: " ") : purpose
+    }
+
+    /// The `# ` heading a summary starts with.
+    private static func heading(_ file: URL) -> String? {
+        guard let line = (try? String(contentsOf: file, encoding: .utf8))?.split(whereSeparator: \.isNewline).first,
+              line.hasPrefix("# ") else { return nil }
+        let text = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
     }
 
     static func hasText(_ file: URL) -> Bool {

@@ -16,6 +16,8 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Periodic notes | Every 10 min, a NOTES tick asks Claude to update `notes.md` (decisions, action items, open questions) |
 | Output | Live answers in the Claude Code terminal. Finished summaries also in the menu bar app (decided 2026-12-14, before that terminal only) |
 | Summary format | `summary.md` and `notes.md` stay Markdown; the menu bar app turns them into HTML only to show them. Every meeting gets the same look, old ones included, and the files paste into Slack or Jira and go back to Claude as they are (decided 2026-12-14) |
+| Repo context | A meeting is about the folder given with `--folder`, else the git repo `meet start` runs in. Claude gets it with `--add-dir`, which loads its `CLAUDE.md`, skills and agents. Claude's working folder stays the meeting folder, so that folder's permissions and hooks don't apply to a session that reads other people's words (decided 2026-12-14) |
+| Starting from the menu | Start Meeting in the menu bar app offers No Folder, the saved `folders` of the config file, and Choose Folder…, which can also save one. It is always called a folder, never a project. It runs `meet open`, which opens a terminal with `meet start`. The terminal is a command in the config file, not one the code knows; Terminal is the default and the fallback (decided 2026-12-14) |
 | Packaging | `meetcap` ships as a background app bundle (`Meeting Assistant.app`, no Dock icon; named `meetcap.app` until 2026-12-13, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `meet start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `meet` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
 | Distribution | Public repo `dtanner/meeting-assistant`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `meet` ships inside the app (decided 2026-12-11) |
 | Launch | `meet start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `meet stop --no-wait`; or quit Claude, and `meet` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `meet stop` from another terminal still works |
@@ -182,6 +184,7 @@ Phase 5 results (2026-12-11):
 - Permissions: manual mode with an allow list (the `meet` commands, writing `notes.md` and `summary.md`, web search, subagents), and read access to `codeDirs` from the config (default `~/code`). Everything else asks, including fetching a web page, because the transcript is other people's words and a fetched URL can carry data out
 - Mock meetings with synthetic speech and the real Claude session: wake ask, hotkey ask, notes tick and stop → summary all worked with no permission prompt. An answer appears ~2 s after its event. "That was Priya" named the right speaker, an Opus handoff came back in ~15 s, `meet resume` continued the conversation, and a `touch` outside the meeting folder was held for approval
 - Ending a meeting (2026-12-13), tested with real Claude sessions and made-up transcript lines: typing "end the meeting" stopped capture and gave a summary in ~5 s; quitting Claude and pressing Enter at the question did too, in a one-off `claude --continue --print` run; closing the terminal window did the same in the background; answering `n` kept recording. Claude Code shows its own "Background work is running" question first, because of the monitor. Not yet tested: ending by voice
+- Repo context (2026-12-14), checked with Claude Code 2.1.347: `--add-dir` alone loads no `CLAUDE.md`, not even after Claude reads a file in that repo. `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` loads the one at the root of each added folder, also when the repo is inside another added folder (`~/code`). It loaded nothing from a scratch repo that had never been trusted, so `prompt.md` also tells Claude to read a repo's `CLAUDE.md` itself before answering from its code. The folder is saved as `codeDir` in `meeting.json` for `resume` and `finish`
 - Trusting a parent folder is enough: new meeting folders below a trusted one started without the question
 - For the Phase 6 cost check: a session starts at ~38k tokens of context before the meeting adds anything, and every request re-reads it (cached). Dan's global plugins and MCP servers are part of that; `--strict-mcp-config` or fewer plugins would shrink it
 - First start in `~/Meetings` shows Claude Code's folder-trust question; accepting it for a parent folder covers the meeting folders below it
@@ -218,10 +221,18 @@ Phase 6 results so far (2026-12-11):
 - **Done when:** a past summary is two clicks away, without a terminal
 
 Phase 6c notes (2026-12-14):
-- `meetingsmenu` is a second target in the `meetcap` package, bundled as `Contents/Library/LoginItems/Meeting Assistant Menu.app` (`com.dantanner.meetcap.menu`). It is its own process because the menu stays up between meetings and must not be able to disturb a recording. It only reads files; no Claude calls and no permissions
+- `meetingsmenu` is a second target in the `meetcap` package, bundled as `Contents/Library/LoginItems/Meeting Assistant Menu.app` (`com.dantanner.meetcap.menu`). It is its own process because the menu stays up between meetings and must not be able to disturb a recording. It only reads files, and starts a meeting by running `meet open`; no Claude calls and no permissions
 - Rendering: swift-markdown (pinned) to HTML in a web view with JavaScript off. Text from a call ends up in summaries, so HTML in them is shown as text, images are not loaded, and only http, https and mailto links open, in the browser
 - Listed are folders with a `meeting.json` and a non-empty `summary.md`; the title is the meeting's purpose
 - `build-app.sh` quits a menu bar app running from `dist` and opens the new one
+
+### Phase 6d: Start a meeting from the menu
+- [x] `folders` and `terminal` in the config file, `meet start --folder`, `meet open`
+- [x] Start Meeting in the menu bar app: No Folder, saved folders, Choose Folder…, greyed out while recording
+- [x] Keep a chosen folder in the menu, Remove Folder, Open Config File; `meet folder add | remove` do the writing
+- [ ] Montty opens a tab for a caller outside its panes (tednaleid/montty pull request 14, opened 2026-12-14)
+- [ ] A real meeting started from the menu
+- **Done when:** menu → Start Meeting → a saved folder gives a recording meeting in the chosen terminal
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions

@@ -36,6 +36,47 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     #expect(Meeting.recent(in: root.appendingPathComponent("missing"), limit: 10).isEmpty)
 }
 
+@Test func meetingsStartedFromTheMenuAreListedByTheirSummary() throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let info = #"{"purpose": "Billing", "unnamed": true}"#
+    try add("2026-12-14-0900-billing", to: root, info: info, summary: "\n# Billing: backfill plan\n\nText")
+    try add("2026-12-13-0900-billing", to: root, info: info, summary: "No heading")
+    try add("2026-12-12-0900-named", to: root, summary: "# Heading")
+    #expect(Meeting.recent(in: root, limit: 10).map(\.title) == ["Billing: backfill plan", "Billing", "A purpose"])
+}
+
+@Test func readsFoldersAndWhetherAMeetingRuns() throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("config.json")
+    #expect(StartMeeting.folders(in: file) == [])
+    try #"{"retentionDays": 3, "folders": [{"name": "B", "path": "~/b"}, {"name": "A", "path": "~/a"}]}"#
+        .write(to: file, atomically: true, encoding: .utf8)
+    #expect(StartMeeting.folders(in: file) == ["B", "A"])
+    try "{ nope".write(to: file, atomically: true, encoding: .utf8)
+    #expect(StartMeeting.folders(in: file) == nil)
+
+    #expect(!StartMeeting.isRecording(in: root))
+    try "\(root.path)\n".write(to: root.appendingPathComponent(".current"), atomically: true, encoding: .utf8)
+    #expect(!StartMeeting.isRecording(in: root))
+    let pid = root.appendingPathComponent("meetcap.pid")
+    try "\(ProcessInfo.processInfo.processIdentifier)".write(to: pid, atomically: true, encoding: .utf8)
+    #expect(StartMeeting.isRecording(in: root))
+}
+
+@MainActor @Test func keepsAFolderOnlyWhenAsked() {
+    let view = KeepFolderView()
+    let folder = URL(fileURLWithPath: "/code/billing")
+    view.field.stringValue = "Billing"
+    #expect(view.name(for: folder) == nil)
+    view.keep.performClick(nil)
+    #expect(view.field.isEnabled)
+    #expect(view.name(for: folder) == "Billing")
+    view.field.stringValue = "  "
+    #expect(view.name(for: folder) == "billing")
+}
+
 @Test func rendersWhatSummariesUse() {
     let html = SummaryPage.html(markdown: """
         # Title
@@ -74,9 +115,20 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     try add("2026-12-11-0900-old", to: root)
     let menu = NSMenu()
     let controller = MenuController()
-    controller.fill(menu, with: Meeting.recent(in: root, limit: 10))
-    #expect(menu.items.map(\.title) == ["Recent meetings", "A purpose", "", "Open Meetings Folder", "", "Start at Login", "Quit"])
-    controller.fill(menu, with: [])
-    #expect(menu.items.first?.title == "No meeting summaries yet")
+    controller.fill(menu, with: Meeting.recent(in: root, limit: 10), folders: ["Billing"], recording: false)
+    #expect(menu.items.map(\.title) == [
+        "Start Meeting", "", "Recent meetings", "A purpose", "", "Open Meetings Folder", "Open Config File",
+        "", "Start at Login", "Quit",
+    ])
+    #expect(menu.items[0].submenu?.items.map(\.title) == [
+        "No Folder", "", "Billing", "", "Choose Folder…", "Remove Folder",
+    ])
+    controller.fill(menu, with: [], folders: [], recording: false)
+    #expect(menu.items[0].submenu?.items.map(\.title) == ["No Folder", "", "Choose Folder…"])
+    controller.fill(menu, with: [], folders: nil, recording: false)
+    #expect(menu.items[0].submenu?.items[2].title == "The config file has an error")
+    controller.fill(menu, with: [], folders: [], recording: true)
+    #expect(menu.items.map(\.title).prefix(3) == ["Recording a Meeting", "", "No meeting summaries yet"])
+    #expect(menu.items[0].submenu == nil)
     #expect(MenuController.shortened(String(repeating: "a", count: 80)).count == 50)
 }

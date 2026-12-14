@@ -59,7 +59,8 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 
 ## Running a meeting
 
-- `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
+- `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. The purpose is optional. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
+- If the meeting is about one repo, run `meet start` inside it, or pass the folder from anywhere: `meet start --folder ~/code/billing`, or the name of a [saved folder](#saved-folders). Claude then starts with that folder's `CLAUDE.md`, skills and agents, and takes questions about the code to mean it. The meeting files still go to `~/Meetings`, and the folder's permissions and hooks are not used. Otherwise Claude can still read everything in `codeDirs`
 - To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
 - Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
 - If you may have forgotten a meeting, a notification offers **End meeting** and **Keep recording**: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour. Ignoring it keeps recording; a meeting never ends by itself. If you had quit Claude, run `meet finish` after **End meeting** to get the summary
@@ -69,6 +70,39 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 - `meet version` prints the version, and the folder if it is running from a checkout
 
 Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
+
+### From the menu bar
+
+**Start Meeting** in the menu bar opens a terminal and starts a meeting there:
+
+- **No Folder**, when it isn't about any one folder
+- a saved folder, by its name
+- **Choose Folder…**, for any other. Tick **Keep in the Start Meeting menu** there to save it
+
+Such a meeting has no purpose typed in, so it is listed by the heading of its summary.
+
+#### Saved folders
+
+**Remove Folder** takes one off the menu; the folder itself and its meetings stay. In a terminal, `meet folder add "Billing" ~/code/billing` and `meet folder remove "Billing"` do the same. They are in the [config file](#settings), which **Open Config File** opens:
+
+```json
+{
+  "folders": [
+    { "name": "Billing", "path": "~/code/billing" }
+  ]
+}
+```
+
+#### Another terminal
+
+The terminal is Terminal, unless `terminal` in the config file says otherwise. It is a command and its arguments, in which `{script}` stands for the script to run, `{folder}` for the meeting's folder (the home folder if it has none) and `{name}` for its name:
+
+| Terminal | `terminal` |
+|---|---|
+| iTerm | `["open", "-a", "iTerm", "{script}"]` |
+| Montty, in a new tab | `["/Applications/Montty.app/Contents/MacOS/montty", "tab", "new", "--focus", "--name", "{name}", "--dir", "{folder}", "--", "{script}"]` |
+
+Montty 0.6.5 and earlier open tabs only for a program running inside Montty. If the command fails, the meeting starts in Terminal.
 
 ## Reading summaries
 
@@ -98,7 +132,9 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `longMeetingReminderHours` | `3` | Ask after this long, then every hour. `0` turns it off |
 | `retentionDays` | `7` | Days to keep raw files |
 | `defaultModel` | `"claude-sonnet-5-5"` | Model of the meeting session |
-| `codeDirs` | `["~/code"]` | Folders Claude may read without asking |
+| `codeDirs` | `["~/code"]` | Folders Claude may read without asking. A `CLAUDE.md` directly in one of them is loaded at the start |
+| `folders` | `[]` | [Saved folders](#saved-folders) in the Start Meeting menu |
+| `terminal` | `["open", "-a", "Terminal", "{script}"]` | How the menu [opens a terminal](#another-terminal) |
 | `micChannel` | `1` | Only with `--no-echo-cancel` |
 
 ## Troubleshooting
