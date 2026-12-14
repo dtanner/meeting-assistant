@@ -56,6 +56,7 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 - `meet stop`, from another terminal, also ends the recording and waits for `summary.md`. Leave the Claude session open until then
 - `meet resume` reopens Claude if you closed it while recording
 - `meet status` says whether a meeting is being recorded
+- `meet version` prints the version, and the folder if it is running from a checkout
 
 Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
 

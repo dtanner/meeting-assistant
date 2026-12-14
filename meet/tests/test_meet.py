@@ -3,6 +3,8 @@ import contextlib
 import io
 import json
 import os
+import plistlib
+import shutil
 import subprocess
 import tempfile
 import time
@@ -203,6 +205,19 @@ exit 0
         for d in (recent, active, other):
             self.assertEqual({f.name for f in d.iterdir()}, raw | kept)
         self.assertEqual({f.name for f in by_hand.iterdir()}, raw)
+
+    def test_version(self):
+        out = self.meet("version")
+        self.assertRegex(out[0], r"^meet \d+\.\d+\.\d+ \(checkout: ")
+        self.assertEqual(self.meet("--version"), out)
+
+        contents = Path(self.tmp.name) / "Meeting Assistant.app/Contents"
+        installed = contents / "Resources/meet/meet"
+        installed.parent.mkdir(parents=True)
+        shutil.copy(MEET, installed)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.2.3"}))
+        out = subprocess.run([str(installed), "version"], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "meet 1.2.3\n", out.stderr)
 
 
 if __name__ == "__main__":

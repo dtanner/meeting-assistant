@@ -6,6 +6,7 @@
   meet stop [--timeout SECONDS]      stop capture, wait for the summary
   meet stop --no-wait                stop capture; the Claude session writes the summary
   meet status
+  meet version                       also: meet --version
 
 Quitting Claude while recording asks whether to end the meeting.
 
@@ -18,6 +19,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import plistlib
 import re
 import signal
 import subprocess
@@ -390,8 +392,18 @@ def cmd_status(args):
     print(f"{'recording' if capture_running(folder) else 'not recording'}: {folder}")
 
 
+def cmd_version(args):
+    if HERE.parent.name == "Resources":
+        plist, note = APP / "Contents/Info.plist", ""
+    else:  # a checkout's code may be newer than the version in its Info.plist
+        plist, note = CAP / "Support/Info.plist", f" (checkout: {HERE.parent})"
+    print(f"meet {plistlib.loads(plist.read_bytes())['CFBundleShortVersionString']}{note}")
+
+
 def main():
     argv, extra = sys.argv[1:], []
+    if argv == ["--version"]:
+        argv = ["version"]
     if argv[:1] == ["start"] and "--" in argv:
         split = argv.index("--")
         argv, extra = argv[:split], argv[split + 1:]
@@ -405,6 +417,7 @@ def main():
     p.add_argument("--timeout", type=float, default=180)
     p.add_argument("--no-wait", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("version")
     sub.add_parser("finish", help=argparse.SUPPRESS)
     sub.add_parser("watch")
     p = sub.add_parser("tail")
