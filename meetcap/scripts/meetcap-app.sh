@@ -1,12 +1,12 @@
 #!/bin/zsh
-# Runs meetcap.app in the background against a folder.
+# Runs "Meeting Assistant.app" in the background against a folder.
 #   meetcap-app.sh start <dir> [listen options...]   writes <dir>/transcript.txt, meetcap.log, meetcap.pid
 #   meetcap-app.sh stop <dir>                        SIGTERM; meetcap writes the line in progress and exits
 #   meetcap-app.sh status <dir>
 set -euo pipefail
-# Inside the installed app this script sits in meetcap.app/Contents/Resources/meet; in a checkout, in meetcap/scripts.
+# Inside the installed app this script sits in "Meeting Assistant.app/Contents/Resources/meet"; in a checkout, in meetcap/scripts.
 here=${0:A:h}
-if [[ $here == *.app/Contents/Resources/meet ]]; then app=${here:h:h:h}; else app=${here:h}/dist/meetcap.app; fi
+if [[ $here == *.app/Contents/Resources/meet ]]; then app=${here:h:h:h}; else app="${here:h}/dist/Meeting Assistant.app"; fi
 
 usage() { echo "usage: ${0:t} start|stop|status <dir> [listen options...]" >&2; exit 2; }
 (( $# >= 2 )) || usage
@@ -22,7 +22,7 @@ start)
     running && { echo "already running (pid $(<$pidfile))" >&2; exit 1; }
     mkdir -p "$dir"
     rm -f "$pidfile"
-    # open(1) gives the app its own launch, so macOS asks for permission on meetcap's behalf.
+    # open(1) gives the app its own launch, so macOS asks for permission on the app's behalf.
     # Its working directory is /, so every path passed in must be absolute.
     open -n -g --stdout "$log" --stderr "$log" "$app" --args \
         listen --out "$dir/transcript.txt" --pid-file "$pidfile" "$@"

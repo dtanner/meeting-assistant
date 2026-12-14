@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds meetcap.app (a background app with no Dock icon) into meetcap/dist/.
+# Builds "Meeting Assistant.app" (a background app with no Dock icon) into meetcap/dist/.
 # macOS grants mic and system-audio permission to this bundle itself, whatever terminal launches it.
 #
 # Signing: MEETCAP_SIGN_IDENTITY if set, else a valid "Developer ID Application" certificate, else "Apple Development",
@@ -15,8 +15,9 @@ cd "$root"
 swift build -c release
 bin=$(swift build -c release --show-bin-path)/meetcap
 
-app=$root/dist/meetcap.app
-rm -rf "$app"
+app="$root/dist/Meeting Assistant.app"
+# meetcap.app is its name until 2026-12-13; two copies with one bundle ID confuse macOS.
+rm -rf "$app" "$root/dist/meetcap.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/meet"
 cp Support/Info.plist "$app/Contents/Info.plist"
 cp "$bin" "$app/Contents/MacOS/meetcap"

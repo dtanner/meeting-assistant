@@ -98,7 +98,7 @@ struct AXReader {
 func dumpAccessibility(bundleID: String, windowFilter: String?, dir: URL, watch: TimeInterval) throws {
     let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
     guard AXIsProcessTrustedWithOptions(prompt) else {
-        throw MeetcapError("no Accessibility permission: allow meetcap (or your terminal app) in System Settings > "
+        throw MeetcapError("no Accessibility permission: allow Meeting Assistant (or your terminal app) in System Settings > "
             + "Privacy & Security > Accessibility, then run again")
     }
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {

@@ -103,11 +103,11 @@ class MeetTest(unittest.TestCase):
         return module
 
     def test_finds_the_app(self):
-        app = Path(self.tmp.name).resolve() / "meetcap.app"
+        app = Path(self.tmp.name).resolve() / "Meeting Assistant.app"
         installed = self.load(app / "Contents/Resources/meet/meet")
         self.assertEqual(installed.MEETCAP, app / "Contents/MacOS/meetcap")
         self.assertEqual(installed.APP_SCRIPT, app / "Contents/Resources/meet/meetcap-app.sh")
-        self.assertEqual(self.load().APP, MEET.parent.parent / "meetcap/dist/meetcap.app")
+        self.assertEqual(self.load().APP, MEET.parent.parent / "meetcap/dist/Meeting Assistant.app")
 
     def test_prompt_names_the_user(self):
         config = {"userName": "Ana", "codeDirs": []}
@@ -115,6 +115,63 @@ class MeetTest(unittest.TestCase):
         prompt = command[command.index("--append-system-prompt") + 1]
         self.assertIn("You are Ana's assistant in a live meeting. Purpose: plan {user}\n", prompt)
         self.assertNotIn("{purpose}", prompt)
+
+    def ending(self, writes_on_call):
+        """The module with a fake capture script, and a fake claude that writes the summary on its n-th call."""
+        module = self.load()
+        bin = Path(self.tmp.name) / "bin"
+        bin.mkdir()
+        (bin / "claude").write_text(f"""#!/bin/sh
+echo "$@" | tr '\\n' ' ' >> ../calls; echo >> ../calls
+[ $(wc -l < ../calls) -ge {writes_on_call} ] && echo done > summary.md
+exit 0
+""")
+        (bin / "capture").write_text("#!/bin/sh\nrm -f \"$2/meetcap.pid\"\n")
+        for f in bin.iterdir():
+            f.chmod(0o755)
+        module.APP_SCRIPT = bin / "capture"
+        module.claude_env = lambda folder: dict(os.environ, PATH=f"{bin}:{os.environ['PATH']}")
+        (self.dir / "meetcap.pid").write_text(str(os.getpid()))
+        self.write("[12:00:01] Dan: a\n")
+        return module
+
+    def finish(self, module):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            module.finish(self.dir, {"userName": "Dan", "codeDirs": []}, {"purpose": "p", "model": "m"})
+        calls = self.dir.parent / "calls"
+        return out.getvalue(), calls.read_text().splitlines() if calls.exists() else []
+
+    def test_finish_reopens_the_session_for_the_summary(self):
+        module = self.ending(writes_on_call=1)
+        out, calls = self.finish(module)
+        self.assertIn("summary.md", out)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--continue --print --", calls[0])
+        self.assertFalse(module.capture_running(self.dir))
+        # A second run has nothing to do.
+        self.assertEqual(len(self.finish(module)[1]), 1)
+
+    def test_finish_falls_back_to_a_fresh_session(self):
+        calls = self.finish(self.ending(writes_on_call=2))[1]
+        self.assertEqual(["--continue" in c for c in calls], [True, False])
+
+    def test_finish_without_speech_asks_claude_nothing(self):
+        module = self.ending(writes_on_call=1)
+        self.write("")
+        out, calls = self.finish(module)
+        self.assertEqual(calls, [])
+        self.assertFalse(module.capture_running(self.dir))
+
+    def test_quitting_claude_asks_first(self):
+        module = self.load()
+        for answer, ends in [("", True), ("y", True), ("n", False), ("No", False), (EOFError, True), (KeyboardInterrupt, False)]:
+            def reply(_, answer=answer):
+                if isinstance(answer, str):
+                    return answer
+                raise answer
+            module.input = reply
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(module.ask_to_end(), ends, answer)
 
     def test_purge(self):
         module = self.load()

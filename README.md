@@ -10,7 +10,7 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/meeting-assistant
 ```
 
-This installs `meetcap.app` and the `meet` command. Open meetcap once from Applications so macOS asks its "downloaded from the Internet" question; it has no window.
+This installs `Meeting Assistant.app` and the `meet` command. Open Meeting Assistant once from Applications so macOS asks its "downloaded from the Internet" question; it has no window.
 
 ### From source
 
@@ -27,7 +27,7 @@ The first `meet start` downloads about 1 GB of speech models into `~/Library/App
 
 ### Permissions
 
-All are in System Settings > Privacy & Security, granted to meetcap, not to the terminal.
+All are in System Settings > Privacy & Security, granted to Meeting Assistant, not to the terminal.
 
 | Permission | Used for | Without it |
 |---|---|---|
@@ -35,12 +35,14 @@ All are in System Settings > Privacy & Security, granted to meetcap, not to the 
 | Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
 | Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
 
-Claude Code also asks once whether to trust the folder. Accepting it for `~/Meetings` covers every meeting.
+Claude Code asks whether to trust each new folder. To answer once for every meeting, trust the parent folder: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
 
 ## Running a meeting
 
 - `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
-- `meet stop`, from another terminal, ends the recording and waits for `summary.md`. Leave the Claude session open until then, since it writes the summary
+- To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
+- Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
+- `meet stop`, from another terminal, also ends the recording and waits for `summary.md`. Leave the Claude session open until then
 - `meet resume` reopens Claude if you closed it while recording
 - `meet status` says whether a meeting is being recorded
 
@@ -54,7 +56,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 ## Settings
 
-`~/.config/meeting-assistant/config.json`. Every key is optional, and `/Applications/meetcap.app/Contents/MacOS/meetcap config` prints the ones in effect.
+`~/.config/meeting-assistant/config.json`. Every key is optional, and `"/Applications/Meeting Assistant.app/Contents/MacOS/meetcap" config` prints the ones in effect.
 
 | Key | Default | |
 |---|---|---|
@@ -80,7 +82,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **`meet stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
 
-`meetcap` in this file means the binary inside the app: `/Applications/meetcap.app/Contents/MacOS/meetcap`, or `meetcap/dist/meetcap.app/Contents/MacOS/meetcap` when built from source.
+`meetcap` in this file means the recording program inside the app: `"/Applications/Meeting Assistant.app/Contents/MacOS/meetcap"`, or `"meetcap/dist/Meeting Assistant.app/Contents/MacOS/meetcap"` when built from source.
 
 ## Call audio
 
@@ -89,9 +91,9 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - `Dan:` lines from the microphone
 - `Speaker 1:`, `Speaker 2:`, … lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+) and split by speaker with on-device diarization (Sortformer, up to 4 speakers). No virtual audio device and no change to the output device are needed. `--no-diarize` labels all call lines `Call:` instead
 
-The first run asks to allow meetcap under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
+The first run asks to allow Meeting Assistant under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
 
-Speaker names come from the Slack huddle or Teams meeting window: while someone talks, the app highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs System Settings > Privacy & Security > Accessibility for meetcap. Keep the huddle or meeting open in its own window. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
+Speaker names come from the Slack huddle or Teams meeting window: while someone talks, the app highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs System Settings > Privacy & Security > Accessibility for Meeting Assistant. Keep the huddle or meeting open in its own window. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 

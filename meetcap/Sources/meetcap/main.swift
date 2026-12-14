@@ -126,7 +126,7 @@ func listen(
     } else {
         if sources.contains("mic") {
             if let reason = await MicCapture.requestPermission() {
-                fail("microphone access \(reason): allow meetcap (or your terminal app) in System Settings > Privacy & Security > Microphone")
+                fail("microphone access \(reason): allow Meeting Assistant (or your terminal app) in System Settings > Privacy & Security > Microphone")
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
             let capture = MicCapture()

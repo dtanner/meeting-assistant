@@ -7,7 +7,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>com.dantanner.meetcap</string>
 	<key>CFBundleName</key>
-	<string>meetcap</string>
+	<string>Meeting Assistant</string>
+	<key>CFBundleDisplayName</key>
+	<string>Meeting Assistant</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -19,8 +21,8 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>meetcap transcribes call audio from Teams and Slack on this Mac.</string>
+	<string>Meeting Assistant transcribes call audio from Teams and Slack on this Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>meetcap transcribes your side of meetings on this Mac.</string>
+	<string>Meeting Assistant transcribes your side of meetings on this Mac.</string>
 </dict>
 </plist>

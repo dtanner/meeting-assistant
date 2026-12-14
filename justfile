@@ -13,7 +13,7 @@ test:
 lint:
     swiftlint lint --strict --quiet
 
-# Build meetcap/dist/meetcap.app
+# Build "meetcap/dist/Meeting Assistant.app"
 build:
     meetcap/scripts/build-app.sh
 

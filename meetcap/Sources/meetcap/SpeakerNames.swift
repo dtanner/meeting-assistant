@@ -194,7 +194,7 @@ final class HuddleReader: @unchecked Sendable {
     func start() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         if !AXIsProcessTrustedWithOptions(options) {
-            report("[names: no Accessibility permission, so no automatic speaker names; allow meetcap in System Settings > "
+            report("[names: no Accessibility permission, so no automatic speaker names; allow Meeting Assistant in System Settings > "
                 + "Privacy & Security > Accessibility]")
         }
         let timer = DispatchSource.makeTimerSource(queue: queue)

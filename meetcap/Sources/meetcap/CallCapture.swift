@@ -114,7 +114,7 @@ final class CallCapture: @unchecked Sendable {
         }
         guard playing, stats.frames > 0, stats.peak == 0 else { return }
         if !warnedSilence {
-            report("[call: tapped app is playing but the tap hears exact silence; allow meetcap in System Settings > "
+            report("[call: tapped app is playing but the tap hears exact silence; allow Meeting Assistant in System Settings > "
                 + "Privacy & Security > Screen & System Audio Recording (System Audio Recording Only)]")
         }
         warnedSilence = true

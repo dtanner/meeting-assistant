@@ -4,7 +4,10 @@
   meet start "purpose" [--model M] [-- meetcap listen options]
   meet resume                        reopen Claude for the running meeting
   meet stop [--timeout SECONDS]      stop capture, wait for the summary
+  meet stop --no-wait                stop capture; the Claude session writes the summary
   meet status
+
+Quitting Claude while recording asks whether to end the meeting.
 
 Used by the Claude session:
   meet watch                         print each event once, continuing after a restart
@@ -16,6 +19,7 @@ import datetime as dt
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,10 +28,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CAP = HERE.parent / "meetcap"
-if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # installed: meetcap.app/Contents/Resources/meet
+if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # installed: Meeting Assistant.app/Contents/Resources/meet
     APP, APP_SCRIPT = HERE.parents[2], HERE / "meetcap-app.sh"
 else:
-    APP, APP_SCRIPT = CAP / "dist/meetcap.app", CAP / "scripts/meetcap-app.sh"
+    APP, APP_SCRIPT = CAP / "dist/Meeting Assistant.app", CAP / "scripts/meetcap-app.sh"
 MEETCAP = APP / "Contents/MacOS/meetcap"
 ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
 # What was said, word for word. meetcap.log repeats every transcript line.
@@ -221,10 +225,11 @@ def purge(days):
         print(f"purged the raw transcript of {folder}")
 
 
-def claude_command(folder, purpose, config, model, resume=False):
+def claude_command(folder, purpose, config, model, prompt="Start.", resume=False, once=False):
     # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
     allow = [
-        "Bash(meet tail:*)", "Bash(meet name:*)", "Bash(meet watch)", "Monitor(meet watch)", "WebSearch", "Agent",
+        "Bash(meet tail:*)", "Bash(meet name:*)", "Bash(meet watch)", "Monitor(meet watch)",
+        "Bash(meet stop --no-wait)", "WebSearch", "Agent",
         f"Edit(/{folder}/notes.md)", f"Edit(/{folder}/summary.md)",
     ]
     command = [
@@ -238,23 +243,97 @@ def claude_command(folder, purpose, config, model, resume=False):
         command += ["--add-dir", *dirs]
     if resume:
         command += ["--continue"]
-    return command + ["--", "Start the monitor again." if resume else "Start."]
+    if once:
+        command += ["--print"]
+    return command + ["--", prompt]
+
+
+def claude_env(folder):
+    return dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}")
 
 
 def run_claude(folder, config, meeting, resume=False):
-    env = dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}")
-    command = claude_command(folder, meeting["purpose"], config, meeting["model"], resume)
+    prompt = "Start the monitor again." if resume else "Start."
+    command = claude_command(folder, meeting["purpose"], config, meeting["model"], prompt, resume)
+
+    def hang_up(*_):
+        # The terminal window was closed. `finish` gets its own session, so it outlives this one.
+        null = subprocess.DEVNULL
+        subprocess.Popen([sys.executable, str(HERE / "meet"), "finish"], env=claude_env(folder), stdin=null, stdout=null,
+                         stderr=null, start_new_session=True)
+        os._exit(129)
+
+    signal.signal(signal.SIGHUP, hang_up)
     try:
-        subprocess.run(command, cwd=folder, env=env)
+        subprocess.run(command, cwd=folder, env=claude_env(folder))
     except FileNotFoundError:
         print("meet: claude is not installed or not on PATH", file=sys.stderr)
+        if capture_running(folder):
+            print("meet: still recording; `meet stop --no-wait` ends it.")
+        return
+    if capture_running(folder) and not ask_to_end():
+        print("meet: still recording. `meet resume` reopens Claude; `meet stop` ends the meeting.")
+        return
+    finish(folder, config, meeting)
+
+
+def ask_to_end():
+    """Enter means yes. Ctrl-C keeps recording: a lost meeting is worse than one that runs on."""
+    try:
+        return input("\nStill recording. End the meeting and write the summary? [Y/n] ").strip().lower() not in ("n", "no")
+    except EOFError:
+        return True
+    except KeyboardInterrupt:
+        print()
+        return False
+
+
+def stop_capture(folder):
+    (folder / ".stopping").touch()
+    if subprocess.run([str(APP_SCRIPT), "stop", str(folder)]).returncode:
+        die("capture did not stop")
+
+
+def has_summary(folder):
+    summary = folder / "summary.md"
+    return summary.exists() and summary.stat().st_size > 0
+
+
+def finish(folder, config, meeting):
+    """Ends a meeting whose Claude session is gone: stops capture, then one more Claude run writes the summary."""
     if capture_running(folder):
-        print("\nmeet: still recording. `meet resume` reopens Claude; `meet stop` ends the meeting.")
+        stop_capture(folder)
+    if has_summary(folder):
+        return
+    if not complete_lines(folder / "transcript.txt")[0].strip():
+        print("meet: nothing was said, so there is no summary")
+        return
+    print("writing the summary...", flush=True)
+    prompt = ("The meeting is over and nobody is here to answer. Don't start the monitor. Do now what the `stop` event asks "
+              "for: run `meet tail --all` and write summary.md.")
+    # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
+    for resume in (True, False):
+        command = claude_command(folder, meeting["purpose"], config, meeting["model"], prompt, resume, once=True)
+        try:
+            subprocess.run(command, cwd=folder, env=claude_env(folder), stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, timeout=300)
+        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+            print(f"meet: {error}", file=sys.stderr)
+            break
+        if has_summary(folder):
+            print(f"summary: {folder / 'summary.md'}")
+            return
+    die(f"no summary was written. The transcript is in {folder}")
+
+
+def cmd_finish(args):
+    folder = current()
+    finish(folder, load_config(), json.loads((folder / "meeting.json").read_text()))
 
 
 def cmd_start(args):
     if not MEETCAP.exists():
-        die(f"no meetcap.app; run {CAP}/scripts/build-app.sh")
+        die(f"no Meeting Assistant.app; run {CAP}/scripts/build-app.sh")
     config = load_config()
     ROOT.mkdir(exist_ok=True)
     if (ROOT / ".current").exists():
@@ -287,13 +366,14 @@ def cmd_stop(args):
     summary = folder / "summary.md"
     if not capture_running(folder) and (folder / ".stopping").exists() and summary.exists():
         die(f"already stopped; summary: {summary}")
-    (folder / ".stopping").touch()
     # Capture ends first, so the last words are in the transcript the summary is written from.
-    if subprocess.run([str(APP_SCRIPT), "stop", str(folder)]).returncode:
-        die("capture did not stop")
+    stop_capture(folder)
     event = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "type": "stop"}
     with open(folder / "asks.txt", "a") as f:
         f.write(json.dumps(event, separators=(",", ":")) + "\n")
+    if args.no_wait:
+        print("stopped")
+        return
     print("waiting for the summary...")
     end = time.time() + args.timeout
     while time.time() < end:
@@ -323,7 +403,9 @@ def main():
     sub.add_parser("resume")
     p = sub.add_parser("stop")
     p.add_argument("--timeout", type=float, default=180)
+    p.add_argument("--no-wait", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("finish", help=argparse.SUPPRESS)
     sub.add_parser("watch")
     p = sub.add_parser("tail")
     g = p.add_mutually_exclusive_group(required=True)
