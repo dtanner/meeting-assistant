@@ -6,6 +6,8 @@
 	<string>Meeting Assistant</string>
 	<key>CFBundleExecutable</key>
 	<string>meetcap</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.dantanner.meetcap</string>
 	<key>CFBundleName</key>

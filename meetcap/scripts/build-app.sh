@@ -22,7 +22,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/meet"
 cp Support/Info.plist "$app/Contents/Info.plist"
 cp "$bin" "$app/Contents/MacOS/meetcap"
 cp ../meet/meet ../meet/prompt.md scripts/meetcap-app.sh "$app/Contents/Resources/meet/"
-cp ../LICENSE "$app/Contents/Resources/"
+cp ../LICENSE Support/AppIcon.icns "$app/Contents/Resources/"
 
 find_identity() {
     security find-identity -v -p codesigning | grep "\"$1" | grep -v REVOKED | head -1 | awk '{print $2}' || true
