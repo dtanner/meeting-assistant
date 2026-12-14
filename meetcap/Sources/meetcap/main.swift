@@ -312,6 +312,15 @@ func run(_ command: String, _ args: [String]) async throws {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+// Opened from Finder: start the menu bar app. In a terminal, no arguments means the usage text.
+let menuApp = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/Meeting Assistant Menu.app")
+if arguments.isEmpty, isatty(STDOUT_FILENO) == 0, FileManager.default.fileExists(atPath: menuApp.path) {
+    NSWorkspace.shared.openApplication(at: menuApp, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        if let error { fail("error: cannot open the menu bar app: \(error.localizedDescription)") }
+        exit(0)
+    }
+    RunLoop.main.run()
+}
 guard let command = arguments.first else { fail(usage) }
 arguments.removeFirst()
 AppLogger.minimumLevel = arguments.contains("--verbose") ? .info : .warning

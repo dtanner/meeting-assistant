@@ -7,6 +7,7 @@ Bring Claude Code into your Teams meetings and Slack huddles. Ask a question out
 - **Answers during the meeting**, by voice or hotkey
 - **Notes as you go**: decisions, action items and open questions, updated every 10 minutes
 - **A summary at the end**, with speakers named from the call window where possible
+- **Past summaries in the menu bar**, one click from a readable page
 - **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends
 
 For Apple silicon Macs. Requires Claude Code.
@@ -25,7 +26,7 @@ This installs `Meeting Assistant.app` and the `meet` command. To upgrade later: 
 
 Do this before a real meeting:
 
-1. Open Meeting Assistant once from Applications, so macOS asks its "downloaded from the Internet" question. Nothing else appears, because it has no window.
+1. Open Meeting Assistant once from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent summaries](#reading-summaries).
 2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
 3. Run `meet start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them.
 4. Say a few words, then type "end the meeting" to Claude. Your words should be in the transcript and `summary.md` in the new folder under `~/Meetings`.
@@ -68,6 +69,12 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 - `meet version` prints the version, and the folder if it is running from a checkout
 
 Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
+
+## Reading summaries
+
+The speech bubble in the menu bar lists the 10 most recent meetings that have a summary. Pick one to read it, with its notes on a second tab if there are any. The window can copy the page as Markdown or show the file in Finder. **Open Meetings Folder** has the older ones.
+
+Opening Meeting Assistant from Applications starts the menu. If it is already running, that opens the menu on screen, which helps when a full menu bar hides the icon. Turn on **Start at Login** in it to keep it there. After an upgrade, quit it and open Meeting Assistant again to get the new version. It runs separately from recording, so quitting it doesn't affect a meeting.
 
 ## What is kept
 
@@ -158,7 +165,7 @@ meet/meet start "trying a change"
 meet/meet stop        # from another terminal
 ```
 
-Plain `meet` is the installed release (`which meet` shows which copy that is). `meet/meet` and `meet/prompt.md` are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app.
+Plain `meet` is the installed release (`which meet` shows which copy that is). `meet/meet` and `meet/prompt.md` are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
 - Both copies share `~/.config/meeting-assistant/config.json` and `~/Meetings`, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `meet/meet` command. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch

@@ -12,6 +12,8 @@ let package = Package(
     dependencies: [
         // ASR/VAD + diarization only; drops TTS and the NeMo text-normalization engine.
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.6", traits: ["Diarizer"]),
+        // Renders the summaries in the menu bar app.
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
     ],
     targets: [
         .executableTarget(
@@ -21,6 +23,9 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", infoPlist]),
             ]
         ),
+        // The menu bar app with the recent summaries.
+        .executableTarget(name: "meetingsmenu", dependencies: [.product(name: "Markdown", package: "swift-markdown")]),
+        .testTarget(name: "meetingsmenuTests", dependencies: ["meetingsmenu"]),
         .testTarget(name: "meetcapTests", dependencies: ["meetcap"]),
     ]
 )

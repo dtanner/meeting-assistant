@@ -13,15 +13,24 @@ root=${0:A:h:h}
 cd "$root"
 
 swift build -c release
-bin=$(swift build -c release --show-bin-path)/meetcap
+bin=$(swift build -c release --show-bin-path)
 
 app="$root/dist/Meeting Assistant.app"
+menu="$app/Contents/Library/LoginItems/Meeting Assistant Menu.app"
+# A running copy of this build's menu bar app is replaced, then opened again at the end.
+reopen=
+if pkill -f "^$menu/Contents/MacOS/meetingsmenu"; then reopen=1; fi
 # meetcap.app is its name until 2026-12-13; two copies with one bundle ID confuse macOS.
 rm -rf "$app" "$root/dist/meetcap.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/meet"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/meet" "$menu/Contents/MacOS" "$menu/Contents/Resources"
 cp Support/Info.plist "$app/Contents/Info.plist"
-cp "$bin" "$app/Contents/MacOS/meetcap"
+cp "$bin/meetcap" "$app/Contents/MacOS/meetcap"
 cp ../meet/meet ../meet/prompt.md scripts/meetcap-app.sh "$app/Contents/Resources/meet/"
+cp "$bin/meetingsmenu" "$menu/Contents/MacOS/"
+cp Support/AppIcon.icns "$menu/Contents/Resources/"
+cp Support/Menu-Info.plist "$menu/Contents/Info.plist"
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Support/Info.plist)
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" "$menu/Contents/Info.plist"
 cp ../LICENSE Support/AppIcon.icns "$app/Contents/Resources/"
 
 find_identity() {
@@ -35,7 +44,10 @@ if [[ -z $identity ]]; then
 fi
 timestamp=--timestamp=none
 [[ $identity == "Developer ID"* ]] && timestamp=--timestamp
+# Inside out: the outer signature covers the menu bar app, which gets no microphone entitlement.
+codesign --force --options runtime $timestamp --sign "$identity" "$menu"
 codesign --force --options runtime $timestamp \
     --entitlements Support/meetcap.entitlements --sign "$identity" "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --deep "$app"
+if [[ -n $reopen ]]; then open "$menu"; fi
 echo "built $app"

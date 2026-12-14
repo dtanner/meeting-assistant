@@ -14,7 +14,8 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Speakers | Mic lines are always `Dan`. Diarization (Sortformer streaming) runs only on call audio → `Speaker 1/2/...`. Names come automatically from the call app's window: while a `Speaker N` segment is voiced, meetcap reads the app's active-speaker highlight through macOS Accessibility and votes `Speaker N` → name into `speakers.json` (decided 2026-12-11, replacing manual-only mapping). Dan names people by reference, never by number, since he cannot see which number is whom: "Hey Otto, that was Priya" (the most recent call speaker before the ask), "the one who talked about the backfill is Priya" (Claude finds the line), "that wasn't Marcus, it was Priya" (correction). Claude resolves the reference against the transcript and writes `speakers.json`. These names override automatic ones and cover speakers the window cannot identify (wording changed 2026-12-11) |
 | Triggers | (1) Global hotkey = "mark + listen": a sound plays, then the next mic utterance becomes the instruction to Claude. (2) Wake phrase on the mic stream only, configurable list, default `Hey Otto` (fuzzy match: ASR may write "Auto", "Oddo") |
 | Periodic notes | Every 10 min, a NOTES tick asks Claude to update `notes.md` (decisions, action items, open questions) |
-| Output | Claude Code terminal only |
+| Output | Live answers in the Claude Code terminal. Finished summaries also in the menu bar app (decided 2026-12-14, before that terminal only) |
+| Summary format | `summary.md` and `notes.md` stay Markdown; the menu bar app turns them into HTML only to show them. Every meeting gets the same look, old ones included, and the files paste into Slack or Jira and go back to Claude as they are (decided 2026-12-14) |
 | Packaging | `meetcap` ships as a background app bundle (`Meeting Assistant.app`, no Dock icon; named `meetcap.app` until 2026-12-13, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `meet start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `meet` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
 | Distribution | Public repo `dtanner/meeting-assistant`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `meet` ships inside the app (decided 2026-12-11) |
 | Launch | `meet start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `meet stop --no-wait`; or quit Claude, and `meet` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `meet stop` from another terminal still works |
@@ -207,6 +208,20 @@ Phase 6 results so far (2026-12-11):
 - [x] Developer ID Application certificate and the release secrets (`release/setup-secrets.sh`)
 - [x] First release, installed from the cask
 - **Done when:** `brew install --cask dtanner/tap/meeting-assistant` gives a working `meet start`
+
+### Phase 6c: Menu bar app for recent summaries
+- [x] Menu bar item with the 10 most recent meetings that have a summary, and Open Meetings Folder
+- [x] Summary window: rendered Markdown, light and dark, Notes tab when there is a `notes.md`, Copy as Markdown, Show in Finder
+- [x] Ships inside `Meeting Assistant.app`; opening the app starts it
+- [ ] Start at Login (code done 2026-12-14; tick after it came back after a real login)
+- [ ] All meetings: a searchable list
+- **Done when:** a past summary is two clicks away, without a terminal
+
+Phase 6c notes (2026-12-14):
+- `meetingsmenu` is a second target in the `meetcap` package, bundled as `Contents/Library/LoginItems/Meeting Assistant Menu.app` (`com.dantanner.meetcap.menu`). It is its own process because the menu stays up between meetings and must not be able to disturb a recording. It only reads files; no Claude calls and no permissions
+- Rendering: swift-markdown (pinned) to HTML in a web view with JavaScript off. Text from a call ends up in summaries, so HTML in them is shown as text, images are not loaded, and only http, https and mailto links open, in the browser
+- Listed are folders with a `meeting.json` and a non-empty `summary.md`; the title is the meeting's purpose
+- `build-app.sh` quits a menu bar app running from `dist` and opens the new one
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
