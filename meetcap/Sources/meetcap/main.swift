@@ -29,7 +29,10 @@ let usage = """
     sound plays, and the next thing you say is the instruction) or a wake phrase, and a notes tick every few minutes.
     --no-triggers turns this off; --triggers turns it on for an --input file.
 
-    Defaults for the hotkey, wake phrases, notes interval, call apps and mic channel come from
+    With triggers on, the app also shows a notification with an End button when the call ended, after a quiet spell and
+    in a long meeting. It never ends a meeting unasked.
+
+    Defaults for the hotkey, wake phrases, notes interval, reminders, call apps and mic channel come from
     ~/.config/meeting-assistant/config.json or the --config file; config prints the settings in effect.
 
     huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
@@ -103,8 +106,12 @@ func listen(
         try await manager.loadModels(try await AsrModels.downloadAndLoad(version: options.model))
         asr = manager
     }
+    let reminders = triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
     let (lines, lineFeed) = AsyncStream.makeStream(of: WrittenLine.self, bufferingPolicy: .unbounded)
-    let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed) { lineFeed.yield($0) }
+    let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed) {
+        lineFeed.yield($0)
+        reminders?.line($0)
+    }
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
     func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil) async throws -> Listener {
         let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
@@ -165,8 +172,9 @@ func listen(
 
     // The user's own stream is the first pipeline: the mic, or the --input file.
     var triggerRun: TriggerRun?
+    let folder = options.output.deletingLastPathComponent()
+    let asks = folder.appendingPathComponent("asks.txt")
     if let triggers, let own = pipelines.first?.listener {
-        let asks = options.output.deletingLastPathComponent().appendingPathComponent("asks.txt")
         triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own)
     }
     defer { triggerRun?.stop() }
@@ -178,17 +186,28 @@ func listen(
             }
         }
     }
-    // Ctrl-C / SIGTERM end the streams; the open utterances are flushed below.
+    // Ends the streams; the open utterances are flushed below.
+    let endStreams: @MainActor () -> Void = {
+        for (pipeline, task) in zip(pipelines, tasks) {
+            if let stop = pipeline.stop { stop() } else { task.cancel() }
+        }
+    }
+    var endedByReminder = false
+    reminders?.start {
+        guard !endedByReminder else { return }
+        endedByReminder = true
+        report("[ending the meeting from the reminder]")
+        // Tells `meet watch` that this is not a crash, as `meet stop` does.
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(".stopping").path, contents: nil)
+        endStreams()
+    }
+    defer { reminders?.stop() }
     var signalSources: [DispatchSourceSignal] = []
     for sig in [SIGINT, SIGTERM] {
         signal(sig, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
         source.setEventHandler {
-            MainActor.assumeIsolated {
-                for (pipeline, task) in zip(pipelines, tasks) {
-                    if let stop = pipeline.stop { stop() } else { task.cancel() }
-                }
-            }
+            MainActor.assumeIsolated { endStreams() }
         }
         source.resume()
         signalSources.append(source)
@@ -203,6 +222,8 @@ func listen(
     try await sink.flush()
     lineFeed.finish()
     await triggerRun?.drain()
+    // After the last line, so the summary is written from the whole transcript.
+    if endedByReminder { try EventWriter(url: asks).write(TriggerEvent(.stop, at: Date())) }
 
     for pipeline in pipelines {
         let latencies = await pipeline.listener.latencies.sorted()

@@ -190,6 +190,7 @@ Phase 5 results (2026-12-11):
 - [ ] Cost check: run a real 30–60 min meeting and record `/cost` or `/usage`; record the numbers here
 - [ ] Tune: transcript tail length, notes interval, effort, when to escalate to Opus
 - [x] README: install, permissions, usage, troubleshooting
+- [ ] Reminders to end a forgotten meeting (code, unit tests and a notification from the built app done 2026-12-14; tick after clicking End meeting in a real meeting, and after a real call end is noticed)
 - **Done when:** a week of real use with the measured cost within budget
 
 Phase 6 results so far (2026-12-11):
@@ -197,6 +198,8 @@ Phase 6 results so far (2026-12-11):
 - Not covered by the purge: Claude Code's own session files under `~/.claude/projects` hold the transcript lines Claude read, for 30 days by default
 - Solo run cost (2026-12-12, 34 min, Sonnet 5.5, 2 asks, 3 notes ticks, summary, 11 transcript lines), from the session file: 22 requests, 1,134,489 cache-read, 57,562 cache-write (1 h), 1,878 output tokens, about $0.36 at API list prices. About $0.21 of it is loading the ~52k-token starting context
 - The cost check and tuning wait for a real meeting
+- Reminders (decided 2026-12-14): `Reminders.swift` shows a macOS notification with End meeting / Keep recording when the call ended (the call app has not held the mic and no call line came for 2 min), after 15 min without a transcript line, and at 3 h, then hourly. Times are in the config; 0 turns one off. All local, no Claude call. A meeting never ends by itself, and notes ticks go on while a reminder is unanswered, because the tool is also for in-person meetings. End meeting stops capture, then writes the `stop` event, so the open Claude session writes the summary; if Claude was quit, `meet finish` does
+- Not checked: whether Teams and Slack let go of the mic on mute or keep it after a call
 
 ### Phase 6b: Build and release pipeline
 - [x] Public repo and shared tap

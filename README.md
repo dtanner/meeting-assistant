@@ -45,12 +45,14 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 | Microphone | Your side | Capture does not start |
 | Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
 | Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
+| Notifications | Asking whether to end a meeting you may have forgotten | No reminders |
 
 ## Running a meeting
 
 - `meet start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
 - To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
 - Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
+- If you may have forgotten a meeting, a notification offers **End meeting** and **Keep recording**: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour. Ignoring it keeps recording; a meeting never ends by itself. If you had quit Claude, run `meet finish` after **End meeting** to get the summary
 - `meet stop`, from another terminal, also ends the recording and waits for `summary.md`. Leave the Claude session open until then
 - `meet resume` reopens Claude if you closed it while recording
 - `meet status` says whether a meeting is being recorded
@@ -74,6 +76,9 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `hotkey` | `"ctrl+opt+o"` | Modifiers and a key joined by `+` |
 | `callApps` | Teams and Slack | Bundle IDs, helpers included |
 | `notesIntervalMinutes` | `10` | `0` turns notes ticks off |
+| `callEndedReminderMinutes` | `2` | Ask to end the meeting this long after the call ended. `0` turns it off |
+| `quietReminderMinutes` | `15` | Ask after this long without speech. `0` turns it off |
+| `longMeetingReminderHours` | `3` | Ask after this long, then every hour. `0` turns it off |
 | `retentionDays` | `7` | Days to keep raw files |
 | `defaultModel` | `"claude-sonnet-5-5"` | Model of the meeting session |
 | `codeDirs` | `["~/code"]` | Folders Claude may read without asking |
@@ -89,6 +94,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
+- **No reminders.** Turn on Meeting Assistant in System Settings > Notifications; choose the persistent style there to keep them on screen. A Focus, or sharing your screen, can hide them
 - **`meet stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
 
 `meetcap` in this file means the recording program inside the app: `"/Applications/Meeting Assistant.app/Contents/MacOS/meetcap"`, or `"meetcap/dist/Meeting Assistant.app/Contents/MacOS/meetcap"` when built from source.

@@ -78,7 +78,7 @@ final class CallCapture: @unchecked Sendable {
     }
 
     private func refresh() {
-        let matched = matchingProcesses()
+        let matched = matchingProcesses(apps: apps)
         let next = Signature(processes: matched.map(\.object).sorted(), outputUID: (try? defaultOutputUID()) ?? "")
         if let tap { checkSilence(tap.stats(), matched) }
         guard next != signature else { return }
@@ -119,19 +119,27 @@ final class CallCapture: @unchecked Sendable {
         }
         warnedSilence = true
     }
+}
 
-    private func matchingProcesses() -> [TappedProcess] {
-        guard let objects = try? readArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, AudioObjectID.self)
-        else { return [] }
-        return objects.compactMap { object in
-            let bundleID = (try? readString(object, kAudioProcessPropertyBundleID)) ?? ""
-            let pid = (try? read(object, kAudioProcessPropertyPID, pid_t.self)) ?? -1
-            let name = executableName(pid)
-            let match = apps.contains { app in
-                (!bundleID.isEmpty && (bundleID == app || bundleID.hasPrefix(app + "."))) || name == app
-            }
-            return match ? TappedProcess(object: object, pid: pid, name: bundleID.isEmpty ? name : bundleID) : nil
+/// The audio processes of the call apps, helpers included.
+private func matchingProcesses(apps: [String]) -> [CallCapture.TappedProcess] {
+    guard let objects = try? readArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, AudioObjectID.self)
+    else { return [] }
+    return objects.compactMap { object in
+        let bundleID = (try? readString(object, kAudioProcessPropertyBundleID)) ?? ""
+        let pid = (try? read(object, kAudioProcessPropertyPID, pid_t.self)) ?? -1
+        let name = executableName(pid)
+        let match = apps.contains { app in
+            (!bundleID.isEmpty && (bundleID == app || bundleID.hasPrefix(app + "."))) || name == app
         }
+        return match ? CallCapture.TappedProcess(object: object, pid: pid, name: bundleID.isEmpty ? name : bundleID) : nil
+    }
+}
+
+/// Whether a call app is using a microphone now, which Teams and Slack do during a call.
+func isRecording(apps: [String]) -> Bool {
+    matchingProcesses(apps: apps).contains {
+        ((try? read($0.object, kAudioProcessPropertyIsRunningInput, UInt32.self)) ?? 0) != 0
     }
 }
 
