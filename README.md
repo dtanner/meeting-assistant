@@ -1,6 +1,15 @@
 # Meeting Assistant
 
-Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac; Claude sees transcript text, and only when something wakes it: the hotkey, "Hey Otto", the 10-minute notes tick, or the end of the meeting. See `docs/PLAN.md` for the design and build status.
+Bring Claude Code into your Teams meetings and Slack huddles. Ask a question out loud and get an answer in your terminal, informed by the conversation, your code and the web.
+
+> "Hey Otto, does the backfill retry failed rows?"
+
+- **Answers during the meeting**, by voice or hotkey
+- **Notes as you go**: decisions, action items and open questions, updated every 10 minutes
+- **A summary at the end**, with speakers named from the call window where possible
+- **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends
+
+For Apple silicon Macs. Requires Claude Code.
 
 ## Install
 
@@ -134,6 +143,8 @@ While the mic is captured, `meetcap listen` writes events to `asks.txt` next to 
 - Every 10 minutes a notes tick is written, if anything was said
 
 ## Development
+
+See [docs/PLAN.md](docs/PLAN.md) for the design and build status.
 
 `just check` runs the tests, SwiftLint and a build, the same as CI. `just install-hooks` runs it before every commit.
 
