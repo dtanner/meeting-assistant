@@ -33,7 +33,7 @@ All are in System Settings > Privacy & Security, granted to meetcap, not to the 
 |---|---|---|
 | Microphone | Your side | Capture does not start |
 | Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
-| Accessibility | Names from the Slack huddle window | Speakers stay `Speaker N` until you name them |
+| Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
 
 Claude Code also asks once whether to trust the folder. Accepting it for `~/Meetings` covers every meeting.
 
@@ -74,7 +74,8 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 - **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
 - **No `Dan:` lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
-- **Speakers have no names.** Keep the huddle open in its own window. Names need several turns of speech before they are written, and Teams names are not read yet
+- **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
+- **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **`meet stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
@@ -90,7 +91,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 The first run asks to allow meetcap under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
 
-Speaker names for Slack huddles come from the huddle window: while someone talks, Slack highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs System Settings > Privacy & Security > Accessibility for meetcap. Keep the huddle open in its own window. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
+Speaker names come from the Slack huddle or Teams meeting window: while someone talks, the app highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs System Settings > Privacy & Security > Accessibility for meetcap. Keep the huddle or meeting open in its own window. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 

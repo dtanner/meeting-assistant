@@ -3,8 +3,9 @@ import ApplicationServices
 import Foundation
 
 let slackBundleID = "com.tinyspeck.slackmacgap"
+let teamsBundleID = "com.microsoft.teams2"
 
-/// One participant tile in Slack's huddle window.
+/// One participant tile in the call window of Slack or Teams.
 struct HuddleTile: Equatable {
     let name: String
     let isSelf: Bool
@@ -45,54 +46,132 @@ func profileName(_ title: String) -> String? {
     return nil
 }
 
-/// Finds Slack's huddle window and reads its tiles. Not thread-safe; use from one queue.
+/// Participant tiles in a depth-first list of a Teams meeting window's elements (Teams 26304, English).
+///
+/// Another person's tile is a menu item titled "Priya Shah, video is on, muted, Context menu is available", with the
+/// name alone in a text below it. An unmuted tile has an outline element, which gets the class `vdi-frame-occlusion`
+/// while the person speaks; the other class names are generated. The user's own tile is an image titled
+/// "Myself video, Dan Tanner, Unmuted, …" and has no such outline.
+func teamsTiles(in nodes: [AXNode]) -> [HuddleTile] {
+    var tiles: [HuddleTile] = []
+    for (index, node) in nodes.enumerated() {
+        let name: String
+        var speaking = false
+        let isSelf = node.title.hasPrefix("Myself ") && node.title.hasSuffix(", Has context menu")
+        if isSelf {
+            name = teamsName(node.title.drop { $0 != "," }.dropFirst(2).description, label: nil)
+        } else if node.role == kAXMenuItemRole, node.title.hasSuffix(", Context menu is available") {
+            let inside = nodes[(index + 1)...].prefix { $0.depth > node.depth }
+            // "Shah, Priya" has a comma of its own, so the label is safer than splitting the title.
+            let label = inside.compactMap { $0.attributes[kAXValueAttribute] }.filter { node.title.hasPrefix($0 + ",") }
+                .max { $0.count < $1.count }
+            name = teamsName(node.title, label: label)
+            speaking = inside.contains { $0.hasClass("vdi-frame-occlusion") }
+        } else {
+            continue
+        }
+        guard !name.isEmpty else { continue }
+        // Someone can be shown twice, for example pinned and in the gallery.
+        if let known = tiles.firstIndex(where: { $0.name == name && $0.isSelf == isSelf }) {
+            speaking = speaking || tiles[known].speaking
+            tiles[known] = HuddleTile(name: name, isSelf: isSelf, speaking: speaking)
+        } else {
+            tiles.append(HuddleTile(name: name, isSelf: isSelf, speaking: speaking))
+        }
+    }
+    return tiles
+}
+
+/// The name from a tile's label, or from its title without the states after the name. "(Guest)" and the like are dropped.
+private func teamsName(_ title: String, label: String?) -> String {
+    let states: Set = [
+        "context menu is available", "has context menu", "fill frame", "fit to frame", "muted", "unmuted", "video is on",
+        "video is off", "video reconnecting",
+    ]
+    var name = label ?? title
+    if label == nil {
+        var parts = title.components(separatedBy: ", ")
+        while let last = parts.last, states.contains(last.lowercased()) { parts.removeLast() }
+        name = parts.joined(separator: ", ")
+    }
+    for suffix in [" (Guest)", " (External)", " (Unverified)"] where name.hasSuffix(suffix) { name.removeLast(suffix.count) }
+    return name.trimmingCharacters(in: .whitespaces)
+}
+
+/// Finds the call window of Slack or Teams and reads its tiles. Not thread-safe; use from one queue.
 final class HuddleWindow {
-    private var pid: pid_t = 0
-    private var reader: AXReader?
-    private var window: AXUIElement?
-    private var restoreManual = false
+    private struct CallApp {
+        let name: String
+        let bundleID: String
+        let prune: (AXNode) -> Bool
+        let tiles: ([AXNode]) -> [HuddleTile]
+    }
+
+    private let apps = [
+        CallApp(name: "Slack huddle", bundleID: slackBundleID, prune: isOutsideHuddleGrid, tiles: huddleTiles),
+        CallApp(name: "Teams meeting", bundleID: teamsBundleID, prune: { $0.role == kAXColumnRole }, tiles: teamsTiles),
+    ]
+
+    /// Running apps by bundle ID, with whether their web accessibility tree was off before.
+    private var readers: [String: (pid: pid_t, reader: AXReader, restoreManual: Bool)] = [:]
+    private var current: (app: CallApp, window: AXUIElement)?
+    private var lastSeen = Date.distantPast
     private var nextSearch = Date.distantPast
 
-    /// The tiles now showing; nil when there is no huddle window.
+    /// What the window belongs to, for messages.
+    var source: String? { current?.app.name }
+
+    /// The tiles now showing, none while the window redraws; nil when there is no call window.
     func tiles() -> [HuddleTile]? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: slackBundleID).first else {
-            (reader, window, pid) = (nil, nil, 0)
-            return nil
+        if let (app, window) = current {
+            if let reader = reader(for: app) {
+                let tiles = app.tiles(reader.nodes(window, prune: app.prune))
+                if !tiles.isEmpty {
+                    lastSeen = Date()
+                    return tiles
+                }
+                // Teams empties its tree for a moment when it redraws, so the window is kept for a few polls.
+                if Date().timeIntervalSince(lastSeen) < 3 { return [] }
+            }
+            current = nil
         }
-        if app.processIdentifier != pid {
-            pid = app.processIdentifier
-            let reader = AXReader(pid: pid)
-            restoreManual = !reader.setManualAccessibility(true)
-            self.reader = reader
-            window = nil
-        }
-        guard let reader else { return nil }
-        if let window {
-            let tiles = huddleTiles(in: reader.nodes(window, prune: isOutsideHuddleGrid))
-            if !tiles.isEmpty { return tiles }
-            self.window = nil
-        }
-        // Searching reads every window in full, so without a huddle it runs only every 2 s.
+        // Searching reads every window in full, so without a call it runs only every 2 s.
         guard Date() >= nextSearch else { return nil }
         nextSearch = Date().addingTimeInterval(2)
-        for candidate in reader.windows() {
-            let tiles = huddleTiles(in: reader.nodes(candidate, prune: isOutsideHuddleGrid))
-            if !tiles.isEmpty {
-                window = candidate
-                return tiles
+        for app in apps {
+            guard let reader = reader(for: app) else { continue }
+            for candidate in reader.windows() {
+                let tiles = app.tiles(reader.nodes(candidate, prune: app.prune))
+                if !tiles.isEmpty {
+                    current = (app, candidate)
+                    lastSeen = Date()
+                    return tiles
+                }
             }
         }
         return nil
     }
 
-    /// Turns Slack's web accessibility tree off again if it was off before.
+    private func reader(for app: CallApp) -> AXReader? {
+        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first else {
+            readers[app.bundleID] = nil
+            return nil
+        }
+        if let known = readers[app.bundleID], known.pid == running.processIdentifier { return known.reader }
+        let reader = AXReader(pid: running.processIdentifier)
+        let wasOn = reader.setManualAccessibility(true)
+        readers[app.bundleID] = (running.processIdentifier, reader, !wasOn)
+        return reader
+    }
+
+    /// Turns the web accessibility trees off again if they were off before.
     func close() {
-        if restoreManual { _ = reader?.setManualAccessibility(false) }
-        (reader, window, pid, restoreManual) = (nil, nil, 0, false)
+        for entry in readers.values where entry.restoreManual { _ = entry.reader.setManualAccessibility(false) }
+        (readers, current) = ([:], nil)
     }
 }
 
-/// Polls the huddle window five times a second and passes who is highlighted to the namer.
+/// Polls the call window five times a second and passes who is highlighted to the namer.
 final class HuddleReader: @unchecked Sendable {
     private let namer: SpeakerNamer
     private let queue = DispatchQueue(label: "meetcap.huddle")
@@ -146,7 +225,7 @@ final class HuddleReader: @unchecked Sendable {
         let tiles = huddle.tiles()
         if (tiles != nil) != found {
             found = tiles != nil
-            report(found ? "[names: reading the Slack huddle window]" : "[names: no huddle window; waiting]")
+            report(found ? "[names: reading the \(huddle.source ?? "call") window]" : "[names: no call window; waiting]")
         }
         if let tiles { feed.yield((time, tiles)) }
     }
@@ -290,7 +369,8 @@ func watchHuddle(seconds: TimeInterval) throws {
         tiles = huddle.tiles()
         if tiles == nil { Thread.sleep(forTimeInterval: 0.2) }
     }
-    guard let tiles else { throw MeetcapError("no Slack huddle window found") }
+    guard let tiles else { throw MeetcapError("no Slack huddle or Teams meeting window found") }
+    print("window: \(huddle.source ?? "?")")
     print("participants: " + tiles.map { $0.name + ($0.isSelf ? " (you)" : "") }.joined(separator: ", "))
     let clock = DateFormatter()
     clock.dateFormat = "HH:mm:ss.SSS"
@@ -303,7 +383,7 @@ func watchHuddle(seconds: TimeInterval) throws {
         let now = huddle.tiles()
         busy += Date().timeIntervalSince(start)
         polls += 1
-        let speaking = now.map { $0.filter(\.speaking).map(\.name) } ?? ["(no huddle window)"]
+        let speaking = now.map { $0.filter(\.speaking).map(\.name) } ?? ["(no call window)"]
         if speaking != last {
             print("\(clock.string(from: start)) speaking: \(speaking.isEmpty ? "-" : speaking.joined(separator: ", "))")
             last = speaking

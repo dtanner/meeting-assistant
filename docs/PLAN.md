@@ -122,13 +122,13 @@ Phase 2 results (2026-12-10):
 ### Phase 3: Diarization and speaker names on the call stream
 - [x] Sortformer streaming diarization on call audio
 - [x] Merge speaker IDs with ASR segments → `Speaker N:`
-- [ ] `speakers.json` mapping; `transcript.txt` keeps raw `Speaker N`, Claude applies the names
+- [x] `speakers.json` mapping; `transcript.txt` keeps raw `Speaker N`, Claude applies the names
 - [ ] Measure accuracy on a 3–4 person call; note crosstalk behavior
 - [x] Spike: dump the Slack huddle window's Accessibility tree during a huddle (Electron may need `AXManualAccessibility` set on the app) and find the participant list and the active-speaker indicator. Record what is readable
 - [x] Active-speaker reader: poll the call app's window (Accessibility permission for meetcap.app) and log `(time, name)` while someone is highlighted
 - [ ] Name voting (code and unit tests done 2026-12-11; tick after a real multi-person huddle): for each `Speaker N` segment, count which highlighted name overlaps it; once one name leads clearly over several segments, write `Speaker N` → name into `speakers.json`. Manual names from Dan always win
 - [ ] Participant list (window reading done, seen with Dan's tile only) (names even when nobody is highlighted): from the window if readable; the Slack Web API (huddle message participants) only through an approved route on the work Mac
-- [ ] Teams: repeat the Accessibility spike on the work Mac in Phase 7
+- [x] Teams: Accessibility spike and tile reader (done on the personal Mac 2026-12-13; confirm on the work Mac in Phase 7)
 - **Done when:** a multi-person call shows stable speaker labels, and a Slack huddle maps most speakers to their real names without manual input
 
 Phase 3 results so far (2026-12-11):
@@ -141,6 +141,7 @@ Phase 3 results so far (2026-12-11):
 - Accessibility spike tool (2026-12-11): `meetcap ax-dump <dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]` turns on `AXManualAccessibility`, writes every window's tree (role, labels, DOM id, DOM class list) to `tree.txt`, logs lines that appear or disappear to `changes.txt`, then restores the setting. Needs Accessibility permission for whatever launches it. Tested on Finder only: 1605 elements in 0.74 s (~0.5 ms each), so the active-speaker reader has to poll a small subtree, not the whole window. The output holds message text, so keep it out of the repo
 - Slack spike result (2026-12-11, Slack 4.53.304, solo huddle in its own window): everything needed is readable. Each participant is an `AXCell` of class `p-huddle_peer_tile`, titled "View <name>'s profile", with DOM id `huddle-grid-gridcell-…<user id>` (`self_` before the id on Dan's own tile). While the person speaks, overlays inside the tile have the class `p-huddle_peer_tile__overlay--active_speaker`; over 60 s of alternating speech and silence it switched on and off in step. Not checked: other people's tiles (assumed the same form), a minimized or covered window, the layout during screen sharing
 - `SpeakerNames.swift`: `HuddleReader` polls the huddle window every 200 ms (19 ms per read, thread panel skipped); `SpeakerNamer` gives each `Speaker N` run of ≥1 s one vote for the name highlighted in ≥50% of its samples and at least twice as often as any other, ignoring Dan's own tile. A speaker is named at ≥3 votes with ≥2/3 of the total. `speakers.json` sits next to `transcript.txt`: `{"participants": [...], "speakers": {"Speaker 1": {"name": "...", "source": "auto"}}}`. meetcap only replaces `"source": "auto"` entries, so in Phase 5 Claude must write `"source": "manual"`. `--no-names` turns it off; `meetcap huddle [--watch s]` prints participants and highlights. Voting and file rules have unit tests (`swift test`); no real multi-person call yet. `meetcap.app` checked against the live solo huddle: it picked up the Accessibility permission while running, found the huddle window, and the huddle stayed up after `stop`
+- Teams spike and reader (2026-12-13, Teams 26304.1206.5384.1209, personal account, one guest on another device): call audio arrives under `com.microsoft.teams2` and was transcribed and split by speaker. Each other person is an `AXMenuItem` titled "<name>, video is on, muted, Context menu is available", with the name alone in a text inside it. An unmuted tile has an outline element that gets the class `vdi-frame-occlusion` while they speak; it dropped out at pauses that match gaps in the transcript. Dan's own tile is an `AXImage` titled "Myself video, …". `HuddleWindow` now reads Slack or Teams, whichever has a call window (21 ms per read); checked live with `meetcap huddle --watch`. Titles are matched in English. In a 3-minute Teams call with one other person, `Speaker 1` was named from the window after 3 votes, and all 13 votes agreed. `meet/prompt.md` now tells Claude to name speakers only when Dan says who someone is: in an earlier run it saved its own guess, which overrides the automatic name. Not checked: several remote people, camera off, screen sharing, the small floating window, the work account's Teams
 - Not yet measured: a real 3–4 person call, crosstalk, more than 4 speakers (Sortformer's hard limit: a fifth speaker is merged or missed)
 
 ### Phase 4: Triggers and the event file
@@ -198,17 +199,17 @@ Phase 6 results so far (2026-12-11):
 ### Phase 6b: Build and release pipeline
 - [x] Public repo and shared tap
 - [x] CI (`just check`), release workflow, cask, `just bump`
-- [ ] Developer ID Application certificate and the release secrets (`release/setup-secrets.sh`)
-- [ ] First release, installed from the cask
+- [x] Developer ID Application certificate and the release secrets (`release/setup-secrets.sh`)
+- [x] First release, installed from the cask
 - **Done when:** `brew install --cask dtanner/tap/meeting-assistant` gives a working `meet start`
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
-- [ ] Claude Code logged in with the work Console account (check the work policy on sending transcripts)
+- [ ] Claude Code logged in with the work Console account (work policy allows recording, transcribing and sending transcripts to Claude, confirmed by Dan 2026-12-13; tell the others on the call)
 - [ ] Add Slack/Jira MCP servers with approval required
 - [ ] Re-check Teams bundle ID and tap behavior on the work build of Teams (`meetcap processes` during a call; adjust `--call-apps` if the audio comes from another bundle ID)
 - [ ] Real Teams call produces both `Dan:` and `Call:` lines (moved from Phase 2)
-- [ ] Teams active-speaker and participant reading through Accessibility (from Phase 3)
+- [ ] Confirm Teams speaker names on the work Mac (reader built 2026-12-13, see Phase 3)
 
 ## Open risks
 - FluidAudio streaming API names and Sortformer streaming maturity: check against the current repo in Phase 0

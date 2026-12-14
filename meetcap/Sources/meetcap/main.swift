@@ -22,7 +22,7 @@ let usage = """
     is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
 
-    While diarizing call audio, listen also reads who Slack's huddle window highlights as speaking (Accessibility
+    While diarizing call audio, listen also reads who the Slack huddle or Teams meeting window highlights as speaking (Accessibility
     permission) and writes the names it matches to speakers.json next to --out; --no-names turns this off.
 
     While capturing the mic, listen writes events for Claude to asks.txt next to --out: an ask after the hotkey (a
@@ -32,7 +32,7 @@ let usage = """
     Defaults for the hotkey, wake phrases, notes interval, call apps and mic channel come from
     ~/.config/meeting-assistant/config.json or the --config file; config prints the settings in effect.
 
-    huddle prints the participants of the open Slack huddle and, with --watch, who is highlighted as speaking.
+    huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
     every change to <out-dir>/changes.txt. The files can contain message text.
     """

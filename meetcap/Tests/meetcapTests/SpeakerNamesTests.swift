@@ -49,6 +49,37 @@ private func segment(_ namer: SpeakerNamer, _ speaker: String, _ start: Double, 
     ])
 }
 
+/// Same structure as a Teams 26304 meeting window, with made-up names. `outline`: nil when muted, else whether it is lit.
+private func teamsTile(_ title: String, label: String, outline: Bool?) -> [AXNode] {
+    var nodes = [
+        AXNode(depth: 3, role: "AXMenuItem", attributes: ["AXTitle": title + ", Context menu is available"]),
+        AXNode(depth: 5, role: "AXStaticText", attributes: ["AXValue": label]),
+    ]
+    if let outline {
+        nodes.append(AXNode(depth: 4, role: "AXGroup", attributes: [
+            "AXDOMClassList": outline ? "fui-Flex vdi-frame-occlusion ___1vvhwjq" : "fui-Flex ___dv8x4j0",
+        ]))
+    }
+    return nodes
+}
+
+@Test func readsTeamsTiles() {
+    let me = AXNode(depth: 3, role: "AXImage", attributes: [
+        "AXTitle": "Myself video, Dan Tanner, Unmuted, video is on, Fill frame, Has context menu",
+    ])
+    let nodes = [me] + teamsTile("Priya (Guest), video is on", label: "Priya (Guest)", outline: true)
+        + teamsTile("Shah, Marcus, some new state", label: "Shah, Marcus", outline: false)
+        + teamsTile("Lee, Ana, video is on, muted", label: "AL", outline: nil)
+        + [AXNode(depth: 3, role: "AXMenuItem", attributes: ["AXTitle": "Leave"])]
+    #expect(teamsTiles(in: nodes) == [
+        HuddleTile(name: "Dan Tanner", isSelf: true, speaking: false),
+        HuddleTile(name: "Priya", isSelf: false, speaking: true),
+        HuddleTile(name: "Shah, Marcus", isSelf: false, speaking: false),
+        HuddleTile(name: "Lee, Ana", isSelf: false, speaking: false),
+    ])
+    #expect(huddleTiles(in: nodes).isEmpty)
+}
+
 @Test func parsesProfileNames() {
     #expect(profileName("View Priya Shah's profile") == "Priya Shah")
     #expect(profileName("View James’ profile") == "James")
