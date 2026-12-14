@@ -21,11 +21,13 @@ cask "meeting-assistant" do
   caveats <<~EOS
     Needs macOS 14.4 or later, and Claude Code installed and logged in.
 
-    Before your first meeting, open Meeting Assistant once from Applications so macOS
-    asks its "downloaded from the Internet" question, then run:
-      meet start "test"
-    It downloads about 1 GB of speech models and asks for permissions. See:
-      https://github.com/dtanner/meeting-assistant#permissions
+    Before your first meeting:
+      1. Open Meeting Assistant once from Applications (it has no window).
+      2. Trust the meetings folder: mkdir -p ~/Meetings && cd ~/Meetings && claude
+         Accept, then quit.
+      3. Run: meet start "setup"
+         It downloads about 1 GB of speech models and asks for permissions.
+    Details: https://github.com/dtanner/meeting-assistant#first-time-setup
 
     Meetings in ~/Meetings are never removed by Homebrew.
   EOS

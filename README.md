@@ -10,7 +10,20 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/meeting-assistant
 ```
 
-This installs `Meeting Assistant.app` and the `meet` command. Open Meeting Assistant once from Applications so macOS asks its "downloaded from the Internet" question; it has no window.
+This installs `Meeting Assistant.app` and the `meet` command. To upgrade later: `brew update && brew upgrade --cask meeting-assistant`.
+
+### First-time setup
+
+Do this before a real meeting:
+
+1. Open Meeting Assistant once from Applications, so macOS asks its "downloaded from the Internet" question. Nothing else appears, because it has no window.
+2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
+3. Run `meet start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them.
+4. Say a few words, then type "end the meeting" to Claude. Your words should be in the transcript and `summary.md` in the new folder under `~/Meetings`.
+
+If the first start gives up after 60 seconds, the download is still running in the background. Follow `meetcap.log` in the new folder until it says `listening`, then run `MEET_DIR=<that folder> meet stop --timeout 1` and start again.
+
+In a call, keep the Slack huddle or Teams meeting open in its own window, because speaker names are read from it.
 
 ### From source
 
@@ -23,8 +36,6 @@ mkdir -p ~/.local/bin && ln -s "$PWD/meet/meet" ~/.local/bin/meet
 
 The second line needs `~/.local/bin` on your PATH. The build script signs with your Developer ID or Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With none of them it signs ad-hoc, and macOS asks for every permission again after each build.
 
-The first `meet start` downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them. If it gives up after 60 seconds, the download is still running in the background: follow `meetcap.log` in the new folder under `~/Meetings` until it says `listening`, then run `MEET_DIR=<that folder> meet stop --timeout 1` and start again. Do this before a real meeting.
-
 ### Permissions
 
 All are in System Settings > Privacy & Security, granted to Meeting Assistant, not to the terminal.
@@ -34,8 +45,6 @@ All are in System Settings > Privacy & Security, granted to Meeting Assistant, n
 | Microphone | Your side | Capture does not start |
 | Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
 | Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
-
-Claude Code asks whether to trust each new folder. To answer once for every meeting, trust the parent folder: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
 
 ## Running a meeting
 
