@@ -27,7 +27,7 @@ struct Config: Codable, Equatable {
     /// Days to keep transcript.txt, asks.txt and meetcap.log (used by `otto`).
     var retentionDays = 7
     /// Model of the meeting session (used by `otto`).
-    var defaultModel = "claude-sonnet-5-5"
+    var defaultModel = "claude-opus-5-5"
     /// Folders the meeting session may read without asking (used by `otto`).
     var codeDirs = ["~/code"]
     /// Listed under Start Meeting in the menu bar app, and found by name by `otto start --folder`.

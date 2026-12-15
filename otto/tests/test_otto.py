@@ -486,7 +486,7 @@ exit 0
         self.assertEqual(module.claude_command(self.dir, config, meeting, "Go.", resume=True),
                          ["claude", "--resume", "abc", "--", "Go."])
         once = module.claude_command(self.dir, config, meeting, "Go.", resume=True, once=True)
-        self.assertEqual(once[:3], ["claude", "--permission-mode", "manual"])
+        self.assertEqual(once[:3], ["claude", "--permission-mode", "auto"])
         self.assertIn("abc", once)
         self.assertNotIn("--model", once)
         allow = json.loads(once[once.index("--settings") + 1])["permissions"]["allow"]

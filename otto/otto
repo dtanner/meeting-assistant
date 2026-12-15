@@ -451,11 +451,11 @@ def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=
     if session and not once:
         # It already has its instructions, and it keeps its own model and permissions.
         return ["claude", "--resume", session["id"], "--", prompt]
-    # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
+    # Auto mode: these run without asking; the auto-mode classifier decides on everything else (decided 2026-12-15, issue #7).
     allow = [*session_rules("otto", folder), "WebSearch", "Agent"]
     if session:
         allow += session_rules(shlex.quote(str(HERE / "otto")), folder)  # its instructions may name otto by its path
-    command = ["claude", "--permission-mode", "manual", "--settings", json.dumps({"permissions": {"allow": allow}})]
+    command = ["claude", "--permission-mode", "auto", "--settings", json.dumps({"permissions": {"allow": allow}})]
     if session:
         return [*command, "--add-dir", str(folder), "--resume", session["id"], "--print", "--", prompt]
     command += ["--model", meeting["model"], "--name", folder.name,

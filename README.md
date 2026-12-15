@@ -73,7 +73,7 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 - `otto status` says whether a meeting is being recorded
 - `otto version` prints the version, and the folder if it is running from a checkout
 
-Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
+Claude answers asks, keeps `notes.md`, and runs in Claude Code's auto mode: its own commands, notes and web search run without asking, and the auto-mode classifier decides on everything else. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
 
 ### From a Claude session you already have
 
@@ -154,7 +154,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `longMeetingReminderHours` | `3` | Ask after this long, then every hour. `0` turns it off |
 | `meetingsDir` | `"~/Meetings"` | Where meetings are kept, read by `otto` and the menu bar app. A full path; `~` is your home folder. In `~/Documents` or another synced folder, iCloud or the sync app uploads the transcripts, and macOS may ask the first time Otto opens it. Existing meetings are not moved |
 | `retentionDays` | `7` | Days to keep raw files |
-| `defaultModel` | `"claude-sonnet-5-5"` | Model of the meeting session |
+| `defaultModel` | `"claude-opus-5-5"` | Model of the meeting session |
 | `codeDirs` | `["~/code"]` | Folders Claude may read without asking. A `CLAUDE.md` directly in one of them is loaded at the start |
 | `folders` | `[]` | [Saved folders](#saved-folders) in the Start Meeting menu |
 | `terminal` | `["open", "-a", "Terminal", "{script}"]` | How the menu [opens a terminal](#another-terminal) |
