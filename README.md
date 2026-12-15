@@ -218,14 +218,15 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and build status.
 A checkout and an installed release can sit side by side. Each `otto` starts the app it belongs to, so run the one in the checkout by its path:
 
 ```
-just build
-otto/otto start "trying a change"
-otto/otto stop        # from another terminal
+just run "trying a change"
+just stop             # from another terminal
 ```
+
+`just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores. If the checkout is in a synced folder such as Dropbox, the transcripts are uploaded. `just clean` removes the build output and `just clean-meetings` those meetings.
 
 Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skill are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
-- Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `otto/otto` command; it wins over `meetingsDir`. Don't record with both at once: they would compete for the hotkey
+- Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run` and `just stop` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself for other `otto/otto` commands, and before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
 - To test the transcription alone, without a microphone or Claude: `swift run --package-path meetcap meetcap listen --input <audio file> --out /tmp/transcript.txt`
 
