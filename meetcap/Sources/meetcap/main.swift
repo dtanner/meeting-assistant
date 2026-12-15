@@ -99,11 +99,15 @@ func listen(
     diarize: Bool?, names: Bool, triggers: Config?, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
-    let vad = try await VadManager()
+    // `meetcap-app.sh start` takes this pid to stop a start that is interrupted while the models download.
+    report("[starting, pid \(getpid())]")
+    let setup = SetupProgress()
+    let vad = try await VadManager(progressHandler: setup.handler)
     var asr: AsrManager?
     if options.finalText == .tdt {
         let manager = AsrManager(config: .default)
-        try await manager.loadModels(try await AsrModels.downloadAndLoad(version: options.model))
+        try await manager.loadModels(
+            try await AsrModels.downloadAndLoad(version: options.model, progressHandler: setup.handler))
         asr = manager
     }
     let reminders = triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
@@ -115,7 +119,7 @@ func listen(
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
     func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil) async throws -> Listener {
         let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
-        try await eou.loadModels()
+        try await eou.loadModels(progressHandler: setup.handler)
         var pipelineOptions = options
         pipelineOptions.speaker = speaker
         return try await Listener(
@@ -125,7 +129,7 @@ func listen(
 
     var pipelines: [Pipeline] = []
     if let input {
-        let diarizer = diarize == true ? try await CallDiarizer() : nil
+        let diarizer = diarize == true ? try await CallDiarizer(progressHandler: setup.handler) : nil
         var frames = try fileFrames(input)
         if let diarizer { frames = diarizer.feeding(frames) }
         let listener = try await makeListener(speaker: options.speaker, source: .file, diarizer: diarizer)
@@ -147,7 +151,7 @@ func listen(
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
         if sources.contains("call") {
-            let diarizer = diarize != false ? try await CallDiarizer() : nil
+            let diarizer = diarize != false ? try await CallDiarizer(progressHandler: setup.handler) : nil
             var namer: SpeakerNamer?
             if diarizer != nil, names, callApps.contains(slackBundleID) {
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
@@ -165,6 +169,7 @@ func listen(
             }))
         }
     }
+    setup.finish()
     report(String(format: "[models ready in %.1fs]", Date().timeIntervalSince(loadStart)))
     report("[listening → \(options.output.path); Ctrl-C to stop]")
     if let pidFile { try "\(getpid())\n".write(to: pidFile, atomically: true, encoding: .utf8) }

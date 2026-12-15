@@ -25,6 +25,7 @@ final class MicCapture {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return nil
         case .notDetermined:
+            report("[setup] waiting for microphone access: answer the macOS dialog")
             return await AVCaptureDevice.requestAccess(for: .audio) ? nil : "denied at the prompt"
         case .restricted: return "restricted by policy"
         default: return "denied earlier"

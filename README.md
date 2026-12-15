@@ -28,10 +28,10 @@ Do this before a real meeting:
 
 1. Open Meeting Assistant once from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent summaries](#reading-summaries).
 2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
-3. Run `meet start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them.
+3. Run `meet start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got.
 4. Say a few words, then type "end the meeting" to Claude. Your words should be in the transcript and `summary.md` in the new folder under `~/Meetings`.
 
-If the first start gives up after 60 seconds, the download is still running in the background. Follow `meetcap.log` in the new folder until it says `listening`, then run `MEET_DIR=<that folder> meet stop --timeout 1` and start again.
+Ctrl-C during the download stops it, and the next start downloads what is missing. Only one meeting starts at a time: a second `meet start` while the first is still downloading says so and stops.
 
 In a call, keep the Slack huddle or Teams meeting open in its own window, because speaker names are read from it.
 

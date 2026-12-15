@@ -5,8 +5,10 @@ import json
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -297,6 +299,46 @@ exit 0
         out, calls = self.finish(module)
         self.assertEqual(calls, [])
         self.assertFalse(module.capture_running(self.dir))
+
+    def test_one_start_at_a_time(self):
+        module = self.load()
+        module.ROOT = Path(self.tmp.name) / "Meetings"
+        module.MEETCAP = MEET
+        lock = module.ROOT / ".starting"
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.kill)
+        module.ROOT.mkdir()
+        lock.write_text(f"{other.pid}\n")
+        for refused in (module.check_can_start, module.claim_start):
+            with self.assertRaises(SystemExit) as error, contextlib.redirect_stderr(io.StringIO()):
+                refused()
+            self.assertIn("another meeting is starting", str(error.exception))
+        module.release_start()  # not this start's lock
+        self.assertEqual(lock.read_text(), f"{other.pid}\n")
+        # A start that was killed leaves its lock behind.
+        other.kill()
+        other.wait()
+        module.claim_start()
+        self.assertEqual(lock.read_text(), f"{os.getpid()}\n")
+        module.release_start()
+        self.assertEqual(list(module.ROOT.iterdir()), [])
+
+    def test_interrupted_start_waits_for_capture_cleanup(self):
+        """Ctrl-C reaches the capture script as well, and it stops what it launched before it exits."""
+        module = self.load()
+        script = Path(self.tmp.name) / "capture"
+        script.write_text("#!/bin/sh\ntrap 'sleep 0.5; touch \"$2/cleaned\"; exit 130' INT\nwhile :; do sleep 0.1; done\n")
+        script.chmod(0o755)
+        module.APP_SCRIPT = script
+
+        def interrupt():
+            time.sleep(0.5)
+            subprocess.run(["pkill", "-INT", "-f", str(script)])
+            os.kill(os.getpid(), signal.SIGINT)
+
+        threading.Thread(target=interrupt).start()
+        self.assertEqual(module.start_capture(self.dir, []), 130)
+        self.assertTrue((self.dir / "cleaned").exists())
 
     def test_quitting_claude_asks_first(self):
         module = self.load()

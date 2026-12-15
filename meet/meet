@@ -421,9 +421,69 @@ def cmd_finish(args):
     finish(folder, load_config(), json.loads((folder / "meeting.json").read_text()))
 
 
+def starting_pid():
+    """The `meet start` that is still starting capture, if any. A first start downloads models for minutes before
+    capture writes its pid file, so `.current` can't tell yet."""
+    try:
+        pid = int((ROOT / ".starting").read_text())
+        os.kill(pid, 0)
+        return pid
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        return None
+
+
+def already_starting(pid):
+    die(f"another meeting is starting (meet pid {pid}). On a first run it downloads the speech models; wait for it, "
+        "or press Ctrl-C in its terminal")
+
+
+def claim_start():
+    """Marks a start in progress, so a second one is refused until capture listens or this start gives up."""
+    ROOT.mkdir(exist_ok=True)
+    fd, draft = tempfile.mkstemp(dir=ROOT, prefix=".starting.")
+    with os.fdopen(fd, "w") as f:
+        f.write(f"{os.getpid()}\n")
+    try:
+        for _ in range(2):
+            try:
+                os.link(draft, ROOT / ".starting")  # fails if it exists, and never shows a half-written file
+                return
+            except FileExistsError:
+                if pid := starting_pid():
+                    already_starting(pid)
+                (ROOT / ".starting").unlink(missing_ok=True)  # left by a start that was killed
+        die(f"could not create {ROOT / '.starting'}")
+    finally:
+        os.unlink(draft)
+
+
+def release_start():
+    if starting_pid() == os.getpid():
+        (ROOT / ".starting").unlink(missing_ok=True)
+
+
+def start_capture(folder, extra):
+    """Runs the capture script until capture listens. On Ctrl-C or a closed window the script stops the capture it
+    launched, so wait for it instead of killing it."""
+    child = subprocess.Popen([str(APP_SCRIPT), "start", str(folder), *extra])
+    forward = lambda sig, _: child.send_signal(sig)
+    old = {sig: signal.signal(sig, forward) for sig in (signal.SIGHUP, signal.SIGTERM)}
+    try:
+        while True:
+            try:
+                return child.wait()
+            except KeyboardInterrupt:
+                pass  # the script got the Ctrl-C too
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+
+
 def check_can_start():
     if not MEETCAP.exists():
         die(f"no Meeting Assistant.app; run {CAP}/scripts/build-app.sh")
+    if pid := starting_pid():
+        already_starting(pid)
     if (ROOT / ".current").exists():
         last = Path((ROOT / ".current").read_text().strip())
         if capture_running(last):
@@ -469,7 +529,21 @@ def cmd_start(args):
     path, name = chosen_folder(args, config)
     code = str(path) if path else repo_here()
     purpose = args.purpose or name or (Path(code).name if code else "Meeting")
-    ROOT.mkdir(exist_ok=True)
+    claim_start()
+    try:
+        folder, meeting = new_meeting(args, config, code, purpose)
+        status = start_capture(folder, args.meetcap_args)
+        if status == 130:
+            sys.exit(130)
+        if status:
+            die("capture did not start")
+        write_atomic(ROOT / ".current", f"{folder}\n")
+    finally:
+        release_start()
+    run_claude(folder, config, meeting)
+
+
+def new_meeting(args, config, code, purpose):
     purge(config["retentionDays"])
     folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(purpose)}"
     try:
@@ -483,10 +557,7 @@ def cmd_start(args):
         meeting["codeDir"] = code
         print(f"folder: {code}")
     write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
-    if subprocess.run([str(APP_SCRIPT), "start", str(folder), *args.meetcap_args]).returncode:
-        die("capture did not start")
-    write_atomic(ROOT / ".current", f"{folder}\n")
-    run_claude(folder, config, meeting)
+    return folder, meeting
 
 
 def cmd_resume(args):

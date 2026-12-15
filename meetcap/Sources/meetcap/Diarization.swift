@@ -33,8 +33,8 @@ actor CallDiarizer {
         return number
     }
 
-    init(config: SortformerConfig = .balancedV2_1) async throws {
-        let models = try await SortformerModels.loadFromHuggingFace(config: config)
+    init(config: SortformerConfig = .balancedV2_1, progressHandler: ProgressHandler? = nil) async throws {
+        let models = try await SortformerModels.loadFromHuggingFace(config: config, progressHandler: progressHandler)
         let timeline = DiarizerTimelineConfig(
             numSpeakers: config.numSpeakers, frameDurationSeconds: config.frameDurationSeconds, storeSegments: false)
         diarizer = SortformerDiarizer(config: config, timelineConfig: timeline)
