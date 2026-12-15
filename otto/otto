@@ -30,6 +30,7 @@ import json
 import os
 import plistlib
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -51,6 +52,7 @@ ROOT = None  # the meetings folder, found by root()
 CONFIG = Path.home() / ".config/otto/config.json"
 # What was said, word for word. meetcap.log repeats every transcript line.
 RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
+UNREAD = 15  # seconds a `stop` event may wait for a watch, which is gone for a moment whenever its Monitor expires
 LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ([^:]+): (.*)$")
 
 
@@ -237,6 +239,14 @@ def emit(kind, text):
     print(json.dumps({"type": kind, "text": text}), flush=True)
 
 
+def reader_gone():
+    """Whether the Claude session that reads this output is gone. One that was killed leaves its watch running, and
+    that would hold the lock."""
+    poll = select.poll()
+    poll.register(sys.stdout.fileno(), select.POLLHUP)  # macOS reports it only if asked
+    return any(event & (select.POLLHUP | select.POLLERR) for _, event in poll.poll(0))
+
+
 def lock_watch(folder, me):
     """The lock that lets one watch at a time read asks.txt, so a takeover neither loses nor repeats an event. None,
     after saying why, if this watch shouldn't run."""
@@ -270,7 +280,7 @@ def watch(folder, me):
     asks, mark = folder / "asks.txt", folder / ".watch-offset"
     offset = read_offset(mark)
     was_running = capture_running(folder)
-    while True:
+    while not reader_gone():
         if replaced(folder, me):
             emit("replaced", "another session answers now")
             return
@@ -461,6 +471,8 @@ def run_claude(folder, config, meeting, resume=False):
     prompt = "Start the monitor again." if resume else "Start."
     command = claude_command(folder, config, meeting, prompt, resume)
     cwd = claude_cwd(folder, meeting, resume)
+    if not Path(cwd).is_dir():
+        die(f"the directory of the attached session is gone: {cwd}. Type /otto in another session, or run: otto finish")
     if resume and meeting.get("session"):
         # An attached session stays itself: its own ID, and free to attach to other meetings later.
         me, env = meeting["session"]["id"], dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
@@ -534,6 +546,8 @@ def finish(folder, config, meeting):
               f"for: run `otto tail --all` and write {folder}/summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
+        if not Path(claude_cwd(folder, meeting, resume)).is_dir():
+            continue
         command = claude_command(folder, config, meeting, prompt, resume, once=True)
         try:
             subprocess.run(command, cwd=claude_cwd(folder, meeting, resume), env=claude_env(folder),
@@ -722,13 +736,21 @@ def otto_command():
 
 def cmd_left(args):
     """The SessionEnd hook of `otto skill install`. Nothing can ask at that point, so it says that the mic is still on."""
-    session = json.load(sys.stdin).get("session_id")
-    folder = last_started()
+    event = json.load(sys.stdin)
+    session = event.get("session_id")
+    try:
+        folder = last_started()
+    except (OSError, SystemExit):
+        return  # no app or a broken config, which is no reason to complain whenever any Claude session ends
     if not folder or not capture_running(folder) or replaced(folder, session):
         return
     if os.environ.get("OTTO_SESSION") or os.environ.get("OTTO_RESUMED") == str(folder):
         return  # the `otto` that opened the session asks whether to end the meeting
     purpose = json.loads((folder / "meeting.json").read_text())["purpose"]
+    if event.get("reason") == "clear":
+        # What is left is a new session that has neither the instructions nor the meeting.
+        print(f"\notto: still recording \"{purpose}\"; type /otto to keep listening", file=sys.stderr)
+        sys.exit(2)
     otto = otto_command()
     if os.environ.get("MEET_ROOT"):
         otto = f"MEET_ROOT={shlex.quote(os.environ['MEET_ROOT'])} {otto}"
@@ -762,18 +784,22 @@ def offer_settings(path, link):
     # Through the link, so it follows the installed copy of Otto and does nothing once the skill is deleted.
     run = shlex.quote(str(link / "otto"))
     hook = f"[ ! -x {run} ] || {run} left"
-    try:
-        settings = json.loads(path.read_text()) if path.exists() else {}
-        allow = settings.setdefault("permissions", {}).setdefault("allow", [])
-        endings = settings.setdefault("hooks", {}).setdefault("SessionEnd", [])
-        if not isinstance(allow, list) or not isinstance(endings, list):
-            raise TypeError("permissions.allow or hooks.SessionEnd is not a list")
-        # Claude reads a file before it edits it, and the meetings are outside the session's own directory.
-        rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)"]
-        missing = [r for r in rules if r not in allow]
-        hooked = any(h.get("command") == hook for group in endings for h in group.get("hooks", []))
-    except (ValueError, AttributeError, TypeError) as error:
-        die(f"the skill is installed, but {path} can't be read, so nothing was added to it: {error}")
+    # Claude reads a file before it edits it, and the meetings are outside the session's own directory.
+    rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)"]
+
+    def read():
+        try:
+            settings = json.loads(path.read_text()) if path.exists() else {}
+            allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+            endings = settings.setdefault("hooks", {}).setdefault("SessionEnd", [])
+            if not isinstance(allow, list) or not isinstance(endings, list):
+                raise TypeError("permissions.allow or hooks.SessionEnd is not a list")
+            hooked = any(h.get("command") == hook for group in endings for h in group.get("hooks", []))
+        except (ValueError, AttributeError, TypeError) as error:
+            die(f"the skill is installed, but {path} can't be read, so nothing was added to it: {error}")
+        return settings, allow, endings, [r for r in rules if r not in allow], hooked
+
+    *_, missing, hooked = read()
     if not missing and hooked:
         return
     print("\nThese settings apply to all your Claude Code sessions.")
@@ -790,6 +816,7 @@ def offer_settings(path, link):
     if answer not in ("y", "yes"):
         print("nothing added")
         return
+    settings, allow, endings, missing, hooked = read()  # Claude may have saved a setting while the question waited
     allow.extend(missing)
     if not hooked:
         endings.append({"hooks": [{"type": "command", "command": hook}]})
@@ -835,11 +862,16 @@ def cmd_stop(args):
         print("stopped")
         return
     print("waiting for the summary...")
-    end = time.time() + args.timeout
-    while time.time() < end:
+    begun = time.time()
+    while time.time() < begun + args.timeout:
         if summary.exists() and summary.stat().st_size:
             print(f"summary: {summary}")
             purge(load_config()["retentionDays"])
+            return
+        if time.time() > begun + UNREAD and read_offset(folder / ".watch-offset") < (folder / "asks.txt").stat().st_size:
+            config = load_config()
+            finish(folder, config, json.loads((folder / "meeting.json").read_text()))
+            purge(config["retentionDays"])
             return
         time.sleep(0.5)
     die(f"no summary after {args.timeout:.0f} s. Is the Claude session still open? The transcript is in {folder}")

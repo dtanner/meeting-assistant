@@ -136,6 +136,14 @@ class MeetTest(unittest.TestCase):
         env = dict(self.as_session("token"), CLAUDE_CODE_SESSION_ID="new-after-clear")
         self.assertEqual(json.loads(self.start_watch(env).communicate(timeout=5)[0])["type"], "stop")
 
+    def test_watch_ends_when_its_reader_is_gone(self):
+        p = subprocess.Popen([str(OTTO), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.kill)
+        time.sleep(1)
+        self.assertIsNone(p.poll())
+        p.stdout.close()  # Claude was killed
+        self.assertEqual(p.wait(timeout=5), 0)
+
     def test_second_watch_in_one_session_repeats_nothing(self):
         (self.dir / "asks.txt").write_text('{"type":"ask","text":"one"}\n')
         (self.dir / ".responder").write_text("a")
@@ -434,8 +442,8 @@ exit 0
         module = self.attaching()
         folder = self.attach(module, "a", "retention")[0]
 
-        def left(session, **env):
-            module.sys.stdin = io.StringIO(json.dumps({"session_id": session, "reason": "prompt_input_exit"}))
+        def left(session, reason="prompt_input_exit", **env):
+            module.sys.stdin = io.StringIO(json.dumps({"session_id": session, "reason": reason}))
             with unittest.mock.patch.dict(os.environ, {"OTTO_SESSION": "", "MEET_ROOT": "", **env}), \
                     contextlib.redirect_stderr(io.StringIO()) as err:
                 try:
@@ -454,7 +462,17 @@ exit 0
         self.assertEqual(left("a", OTTO_SESSION="token"), (0, ""))  # `otto` asks when that one quits
         self.assertEqual(left("a", OTTO_RESUMED=str(folder)), (0, ""))  # and here
         self.assertEqual(left("a", OTTO_RESUMED=str(self.dir))[0], 2)  # but not about a meeting it attached to since
+        self.assertIn("type /otto", left("a", reason="clear")[1])
         (folder / "meetcap.pid").unlink()
+        self.assertEqual(left("a"), (0, ""))
+
+        # It runs at the end of every Claude session, so a broken Otto must not complain there.
+        def broken():
+            module.die("bad config")
+
+        module.ROOT, module.load_config = None, broken
+        self.assertEqual(left("a"), (0, ""))
+        module.load_config, module.MEETCAP = self.load().load_config, self.dir / "missing"
         self.assertEqual(left("a"), (0, ""))
 
     def test_attached_session_is_reopened_as_itself(self):
@@ -473,6 +491,31 @@ exit 0
         self.assertEqual(module.claude_cwd(self.dir, meeting, True), "/work")
         self.assertEqual(module.claude_cwd(self.dir, meeting, False), self.dir)
         self.assertIn("--append-system-prompt", module.claude_command(self.dir, config, meeting, once=True))
+
+    def test_attached_session_whose_directory_is_gone(self):
+        module = self.ending(writes_on_call=1)
+        config = {"userName": "Dan", "codeDirs": []}
+        meeting = {"purpose": "p", "model": "m", "session": {"id": "abc", "cwd": str(self.dir / "gone")}}
+        with self.assertRaisesRegex(SystemExit, "gone.*otto finish"):
+            module.run_claude(self.dir, config, meeting, resume=True)
+        self.assertFalse((self.dir / ".responder").exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            module.finish(self.dir, config, meeting)  # a fresh session writes it
+        calls = (self.dir.parent / "calls").read_text().splitlines()
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("--resume", calls[0])
+        self.assertTrue(module.has_summary(self.dir))
+
+    def test_stop_writes_the_summary_when_no_session_listens(self):
+        module = self.ending(writes_on_call=1)
+        (self.dir / "meeting.json").write_text(json.dumps({"purpose": "p", "model": "m"}))
+        module.load_config = lambda: {"userName": "Dan", "codeDirs": [], "retentionDays": 7}
+        module.ROOT, module.UNREAD = self.dir.parent, 0.2
+        with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            module.cmd_stop(types.SimpleNamespace(no_wait=False, timeout=5))
+        self.assertIn("summary.md", out.getvalue())
+        self.assertEqual(len((self.dir.parent / "calls").read_text().splitlines()), 1)
 
     def test_quitting_a_replaced_session_leaves_the_meeting(self):
         module = self.ending(writes_on_call=1)
@@ -525,6 +568,19 @@ exit 0
         after = json.loads(settings.read_text())
         self.assertEqual(after["permissions"]["allow"][0], "Bash(ls)")
         self.assertIn(f"Edit(/{module.ROOT}/*/notes.md)", after["permissions"]["allow"])
+        # A change saved while the question waits is kept.
+        settings.write_text(json.dumps(before))
+
+        def meanwhile(_):
+            settings.write_text(json.dumps({**before, "theme": "dark"}))
+            return "y"
+
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(claude)}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            module.input = meanwhile
+            module.cmd_skill(types.SimpleNamespace(action="install"))
+        self.assertEqual(json.loads(settings.read_text()), {**after, "theme": "dark"})
+        settings.write_text(json.dumps(after))
         hook = after.pop("hooks")["SessionEnd"][0]["hooks"][0]["command"]
         self.assertEqual({**after, "permissions": before["permissions"]}, before)
         self.assertNotIn("SessionEnd", install("y"))  # nothing left to add

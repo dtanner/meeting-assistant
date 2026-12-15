@@ -256,6 +256,7 @@ Phase 6e results (2026-12-15), with a fake recorder, made-up transcript lines an
 - Quitting the attached session kept recording; `otto finish` reopened that session and it wrote the summary
 - `otto start` in a terminal: monitor, ask, quitting Claude, Enter at the question, and the summary all worked with the reworded prompt
 - Monitor commands get `CLAUDE_CODE_SESSION_ID`, which Claude Code documents only for Bash
+- A killed Claude leaves its monitor command running, so `otto watch` ends by itself once nobody reads its output
 - A skill's `allowed-tools` end at the user's next message, so `otto skill install` offers rules for the settings file
 - A `SessionEnd` hook in a skill's frontmatter is registered but doesn't run on `/exit`, so that hook goes in the settings file too. It can't ask, and its message shows only with exit code 2, after Claude Code's own "failed"
 

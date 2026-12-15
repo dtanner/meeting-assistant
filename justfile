@@ -37,6 +37,7 @@ clean: not-recording
 # Delete the meetings started with `just run`
 [confirm("Delete every meeting started with `just run`, summaries included? [y/N]")]
 clean-meetings: not-recording
+    @! pgrep -f "/meetcap listen --out {{dev_meetings}}/" >/dev/null || { echo "another checkout is recording into {{dev_meetings}}; end that meeting first" >&2; exit 1; }
     rm -rf "{{dev_meetings}}"
 
 # Building or cleaning would pull the app out from under a local build that is recording
