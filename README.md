@@ -216,10 +216,6 @@ Plain `otto` is the installed release (`which otto` shows which copy that is). `
 
 `just bump` (next patch) or `just bump 0.2.0`, from an up-to-date `main`. It drafts release notes with Claude, asks before publishing, then pushes a version tag. The tag makes GitHub Actions build, sign and notarize a DMG, publish the GitHub release and update the cask in [dtanner/homebrew-tap](https://github.com/dtanner/homebrew-tap). If a release fails for a reason outside the code, use "Re-run failed jobs" on GitHub; otherwise fix it and bump again.
 
-The release needs six repository secrets, set once with `release/setup-secrets.sh <developer-id.p12>`.
-
-The pipeline is modeled on [montty](https://github.com/tednaleid/montty)'s.
-
 ## License
 
 MIT
