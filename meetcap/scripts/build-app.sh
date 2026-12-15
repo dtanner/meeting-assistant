@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds "Meeting Assistant.app" (a background app with no Dock icon) into meetcap/dist/.
+# Builds "Otto.app" (a background app with no Dock icon) into meetcap/dist/.
 # macOS grants mic and system-audio permission to this bundle itself, whatever terminal launches it.
 #
 # Signing: MEETCAP_SIGN_IDENTITY if set, else a valid "Developer ID Application" certificate, else "Apple Development",
@@ -15,17 +15,18 @@ cd "$root"
 swift build -c release
 bin=$(swift build -c release --show-bin-path)
 
-app="$root/dist/Meeting Assistant.app"
-menu="$app/Contents/Library/LoginItems/Meeting Assistant Menu.app"
+app="$root/dist/Otto.app"
+menu="$app/Contents/Library/LoginItems/Otto Menu.app"
 # A running copy of this build's menu bar app is replaced, then opened again at the end.
 reopen=
 if pkill -f "^$menu/Contents/MacOS/meetingsmenu"; then reopen=1; fi
-# meetcap.app is its name until 2026-12-13; two copies with one bundle ID confuse macOS.
-rm -rf "$app" "$root/dist/meetcap.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/meet" "$menu/Contents/MacOS" "$menu/Contents/Resources"
+# Earlier names: meetcap.app until 2026-12-13, Meeting Assistant.app until 2026-12-15. Two copies with one bundle ID
+# confuse macOS.
+rm -rf "$app" "$root/dist/meetcap.app" "$root/dist/Meeting Assistant.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/otto" "$menu/Contents/MacOS" "$menu/Contents/Resources"
 cp Support/Info.plist "$app/Contents/Info.plist"
 cp "$bin/meetcap" "$app/Contents/MacOS/meetcap"
-cp ../meet/meet ../meet/prompt.md scripts/meetcap-app.sh "$app/Contents/Resources/meet/"
+cp ../otto/otto ../otto/prompt.md scripts/meetcap-app.sh "$app/Contents/Resources/otto/"
 cp "$bin/meetingsmenu" "$menu/Contents/MacOS/"
 cp Support/AppIcon.icns "$menu/Contents/Resources/"
 cp Support/Menu-Info.plist "$menu/Contents/Info.plist"

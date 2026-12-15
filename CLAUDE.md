@@ -1,4 +1,4 @@
-# Meeting Assistant
+# Otto
 
 Local live-meeting assistant: Swift capture + on-device ASR/diarization (FluidAudio) → transcript file; Claude Code wakes only on triggers (hotkey, wake phrase, 10-min notes tick, stop).
 
@@ -11,6 +11,6 @@ Local live-meeting assistant: Swift capture + on-device ASR/diarization (FluidAu
 ## Build, run, test
 
 - `just check` runs tests, lint and a build, the same as CI. Run it before committing.
-- To try a change, run `just build`, then `meet/meet start "purpose"` from the checkout. Plain `meet` may be the installed Homebrew release, which doesn't have your change. Details are in `README.md` under "Running a local build".
+- To try a change, run `just build`, then `otto/otto start "purpose"` from the checkout. Plain `otto` may be the installed Homebrew release, which doesn't have your change. Details are in `README.md` under "Running a local build".
 - Don't run `just build` or `just check` while a local build is recording; they replace the running app.
 - `just bump` publishes a public release.

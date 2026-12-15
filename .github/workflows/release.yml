@@ -69,7 +69,7 @@ jobs:
           MEETCAP_SIGN_IDENTITY: Developer ID Application
         run: |
           just dmg
-          dmg="$PWD/meetcap/dist/meeting-assistant-$GITHUB_REF_NAME.dmg"
+          dmg="$PWD/meetcap/dist/otto-$GITHUB_REF_NAME.dmg"
           codesign --sign "$MEETCAP_SIGN_IDENTITY" --timestamp "$dmg"
           echo "DMG=$dmg" >> "$GITHUB_ENV"
 
@@ -116,12 +116,15 @@ jobs:
           git clone git@github.com:dtanner/homebrew-tap.git "$RUNNER_TEMP/tap"
           mkdir -p "$RUNNER_TEMP/tap/Casks"
           sha=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
-          sed "s/@VERSION@/$GITHUB_REF_NAME/; s/@SHA256@/$sha/" release/meeting-assistant.rb > "$RUNNER_TEMP/tap/Casks/meeting-assistant.rb"
+          sed "s/@VERSION@/$GITHUB_REF_NAME/; s/@SHA256@/$sha/" release/otto.rb > "$RUNNER_TEMP/tap/Casks/otto.rb"
           cd "$RUNNER_TEMP/tap"
-          git add Casks/meeting-assistant.rb
+          # The cask was meeting-assistant until 0.6.0. cask_renames.json moves those installs to otto on brew upgrade.
+          git rm -q --ignore-unmatch Casks/meeting-assistant.rb
+          python3 -c 'import json, pathlib; p = pathlib.Path("cask_renames.json"); r = json.loads(p.read_text()) if p.exists() else {}; r["meeting-assistant"] = "otto"; p.write_text(json.dumps(r, indent=2, sort_keys=True) + "\n")'
+          git add Casks/otto.rb cask_renames.json
           git diff --cached --quiet && exit 0
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "meeting-assistant $GITHUB_REF_NAME"
+            commit -m "otto $GITHUB_REF_NAME"
           git push
 
       - name: Remove the keys

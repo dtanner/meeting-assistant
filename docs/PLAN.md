@@ -1,4 +1,4 @@
-# Meeting Assistant — Build Plan
+# Otto — Build Plan
 
 Live meeting assistant for Teams and Slack huddles. Audio and transcription stay on the Mac. Claude only sees transcript text, and only when triggered.
 
@@ -8,6 +8,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 
 | Topic | Decision |
 |---|---|
+| Name | Otto: `Otto.app`, the `otto` command, repo `dtanner/otto`, cask `otto`, config `~/.config/otto`. Until 2026-12-15 (version 0.5.0) it was Meeting Assistant, `meet`, `dtanner/meeting-assistant`, cask `meeting-assistant`, `~/.config/meeting-assistant`; notes below written before then use those names. The bundle IDs stay `com.dantanner.meetcap` and `com.dantanner.meetcap.menu` so permissions carry over; the internal `meetcap` binary, `meetingsmenu` target and `MEET_ROOT`/`MEET_DIR` keep their names. The first run moves the old config folder; `cask_renames.json` in the tap moves Homebrew installs (decided 2026-12-15) |
 | Call apps | Teams desktop app (`com.microsoft.teams2`) and Slack desktop app (`com.tinyspeck.slackmacgap`); verify bundle IDs in Phase 2 |
 | Audio capture | Mic and call audio stay separate streams. Mic = AVAudioEngine. Call audio = Core Audio process tap (macOS 14.4+, `CATapDescription`) on the Teams/Slack processes. BlackHole is a documented fallback only |
 | ASR | FluidAudio: streaming Parakeet + EOU model for utterance boundaries; Silero VAD |
@@ -18,15 +19,15 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Summary format | `summary.md` and `notes.md` stay Markdown; the menu bar app turns them into HTML only to show them. Every meeting gets the same look, old ones included, and the files paste into Slack or Jira and go back to Claude as they are (decided 2026-12-14) |
 | Repo context | A meeting is about the folder given with `--folder`, else the git repo `meet start` runs in. Claude gets it with `--add-dir`, which loads its `CLAUDE.md`, skills and agents. Claude's working folder stays the meeting folder, so that folder's permissions and hooks don't apply to a session that reads other people's words (decided 2026-12-14) |
 | Starting from the menu | Start Meeting in the menu bar app offers No Folder, the saved `folders` of the config file, and Choose Folder…, which can also save one. It is always called a folder, never a project. It runs `meet open`, which opens a terminal with `meet start`. The terminal is a command in the config file, not one the code knows; Terminal is the default and the fallback (decided 2026-12-14) |
-| Packaging | `meetcap` ships as a background app bundle (`Meeting Assistant.app`, no Dock icon; named `meetcap.app` until 2026-12-13, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `meet start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `meet` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
-| Distribution | Public repo `dtanner/meeting-assistant`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `meet` ships inside the app (decided 2026-12-11) |
-| Launch | `meet start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `meet stop --no-wait`; or quit Claude, and `meet` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `meet stop` from another terminal still works |
+| Packaging | `meetcap` ships as a background app bundle (`Otto.app`, no Dock icon; named `meetcap.app` until 2026-12-13 and `Meeting Assistant.app` until 2026-12-15, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `otto start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `otto` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
+| Distribution | Public repo `dtanner/otto`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `otto` ships inside the app (decided 2026-12-11) |
+| Launch | `otto start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `otto stop --no-wait`; or quit Claude, and `otto` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `otto stop` from another terminal still works |
 | Model | Default Sonnet 5.5 (`claude-sonnet-5-5`). For hard questions the session hands off to an Opus 5.5 subagent (Agent tool, `model: opus`). `--model` overrides the default |
 | Claude permissions | Read code/docs, web search, write files in the meeting folder, external actions (Slack/Jira via MCP) with per-action approval |
-| Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`; the folder is `meetingsDir` in the config file, default `~/Meetings`, read by `meet` and the menu bar app, with `MEET_ROOT` as an override for tests (decided 2026-12-14, issue #4). Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
+| Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`; the folder is `meetingsDir` in the config file, default `~/Meetings`, read by `otto` and the menu bar app, with `MEET_ROOT` as an override for tests (decided 2026-12-14, issue #4). Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
 | Consent | No tooling; Dan handles it |
 | Billing | Personal dev: Claude Pro subscription (watch usage limits). Work: Console/API billing, budget < ~$200/mo |
-| Config | `~/.config/meeting-assistant/config.json` (wake phrases, hotkey, app bundle IDs, notes interval, retention days, default model) |
+| Config | `~/.config/otto/config.json` (wake phrases, hotkey, app bundle IDs, notes interval, retention days, default model) |
 
 ## Architecture
 
@@ -39,16 +40,16 @@ meetcap (Swift CLI, runs in background)
            asks.txt         one JSON line per event      (Claude Code watches this file)
   events:  {"type":"ask","source":"hotkey|wake","text":"...","ts":"..."}
            {"type":"notes","ts":"..."}       every 10 min
-           {"type":"stop","ts":"..."}        from `meet stop`
+           {"type":"stop","ts":"..."}        from `otto stop`
 
-meet (CLI)
+otto (CLI)
   start → mkdir meeting folder, purge old raw files, launch meetcap, launch `claude` with meeting prompt
   stop  → append stop event, wait for summary.md, stop meetcap
   tail  → print the last N minutes of transcript (what Claude calls on each ask)
 
 Claude Code session (cwd = meeting folder)
-  Monitor: meet watch (each asks.txt event once)
-  on ask:   `meet tail --minutes 3` + notes.md + speakers.json → short answer in the terminal
+  Monitor: otto watch (each asks.txt event once)
+  on ask:   `otto tail --minutes 3` + notes.md + speakers.json → short answer in the terminal
   on notes: update notes.md from transcript since last tick
   on stop:  write summary.md
   hard question → Opus 5.5 subagent

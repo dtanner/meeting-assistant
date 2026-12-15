@@ -1,6 +1,6 @@
 import Foundation
 
-/// `~/.config/meeting-assistant/config.json`. Every key is optional; a missing file means all defaults.
+/// `~/.config/otto/config.json`. Every key is optional; a missing file means all defaults.
 struct Config: Codable, Equatable {
     /// A folder you often have meetings about.
     struct Folder: Codable, Equatable {
@@ -22,24 +22,36 @@ struct Config: Codable, Equatable {
     var callEndedReminderMinutes = 2.0
     var quietReminderMinutes = 15.0
     var longMeetingReminderHours = 3.0
-    /// Where `meet` makes the meeting folders, and where the menu bar app looks for them. `~` is the home folder.
+    /// Where `otto` makes the meeting folders, and where the menu bar app looks for them. `~` is the home folder.
     var meetingsDir = "~/Meetings"
-    /// Days to keep transcript.txt, asks.txt and meetcap.log (used by `meet`).
+    /// Days to keep transcript.txt, asks.txt and meetcap.log (used by `otto`).
     var retentionDays = 7
-    /// Model of the meeting session (used by `meet`).
+    /// Model of the meeting session (used by `otto`).
     var defaultModel = "claude-sonnet-5-5"
-    /// Folders the meeting session may read without asking (used by `meet`).
+    /// Folders the meeting session may read without asking (used by `otto`).
     var codeDirs = ["~/code"]
-    /// Listed under Start Meeting in the menu bar app, and found by name by `meet start --folder`.
+    /// Listed under Start Meeting in the menu bar app, and found by name by `otto start --folder`.
     var folders: [Folder] = []
-    /// The command that opens a terminal tab for a meeting started from the menu (used by `meet open`). `{script}` is
+    /// The command that opens a terminal tab for a meeting started from the menu (used by `otto open`). `{script}` is
     /// the script to run in it, `{folder}` the meeting's folder, `{name}` its name.
     var terminal = ["open", "-a", "Terminal", "{script}"]
     /// 1-based mic channel when echo cancellation is off.
     var micChannel = 1
 
-    static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/meeting-assistant/config.json")
+    static let url: URL = {
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+        moveOldFolder(config.appendingPathComponent("meeting-assistant"), to: config.appendingPathComponent("otto"))
+        return config.appendingPathComponent("otto/config.json")
+    }()
+
+    /// The folder was `~/.config/meeting-assistant` until version 0.6.0; the first run after it moves the folder, or a
+    /// link to it, as it is. The menu bar app does the same.
+    static func moveOldFolder(_ old: URL, to new: URL) {
+        let files = FileManager.default
+        guard (try? files.attributesOfItem(atPath: old.path)) != nil, (try? files.attributesOfItem(atPath: new.path)) == nil
+        else { return }
+        try? files.moveItem(at: old, to: new)
+    }
 
     init() {}
 

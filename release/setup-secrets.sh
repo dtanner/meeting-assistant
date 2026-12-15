@@ -3,7 +3,7 @@
 #   release/setup-secrets.sh <developer-id.p12>
 # Prompts are hidden and nothing you type lands in shell history or on disk. Safe to run again.
 set -euo pipefail
-repo=dtanner/meeting-assistant tap=dtanner/homebrew-tap
+repo=dtanner/otto tap=dtanner/homebrew-tap
 p12=${1:-}
 [[ -f $p12 ]] || { echo "usage: ${0:t} <developer-id.p12>" >&2; exit 2; }
 gh auth status >/dev/null

@@ -7,13 +7,13 @@ default:
 # Run the Swift and Python tests
 test:
     swift test --package-path meetcap
-    python3 -m unittest discover -s meet/tests
+    python3 -m unittest discover -s otto/tests
 
 # Run SwiftLint
 lint:
     swiftlint lint --strict --quiet
 
-# Build "meetcap/dist/Meeting Assistant.app"
+# Build "meetcap/dist/Otto.app"
 build:
     meetcap/scripts/build-app.sh
 
@@ -52,7 +52,7 @@ bump version="":
     notes=$(mktemp)
     trap 'rm -f "$notes"' EXIT
     log=$(git log ${prev:+"$prev..HEAD"} --no-merges --format='- %s')
-    prompt="Write release notes for version $version of Meeting Assistant, a macOS command-line tool that transcribes
+    prompt="Write release notes for version $version of Otto, a macOS command-line tool that transcribes
     Teams and Slack calls on the Mac and lets Claude Code answer questions during them.
     Commits since ${prev:-the beginning}:
 

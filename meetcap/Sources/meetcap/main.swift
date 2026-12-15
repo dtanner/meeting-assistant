@@ -33,7 +33,7 @@ let usage = """
     in a long meeting. It never ends a meeting unasked.
 
     Defaults for the hotkey, wake phrases, notes interval, reminders, call apps and mic channel come from
-    ~/.config/meeting-assistant/config.json or the --config file; config prints the settings in effect.
+    ~/.config/otto/config.json or the --config file; config prints the settings in effect.
 
     huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
@@ -137,7 +137,7 @@ func listen(
     } else {
         if sources.contains("mic") {
             if let reason = await MicCapture.requestPermission() {
-                fail("microphone access \(reason): allow Meeting Assistant (or your terminal app) in System Settings > Privacy & Security > Microphone")
+                fail("microphone access \(reason): allow Otto (or your terminal app) in System Settings > Privacy & Security > Microphone")
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
             let capture = MicCapture()
@@ -202,7 +202,7 @@ func listen(
         guard !endedByReminder else { return }
         endedByReminder = true
         report("[ending the meeting from the reminder]")
-        // Tells `meet watch` that this is not a crash, as `meet stop` does.
+        // Tells `otto watch` that this is not a crash, as `otto stop` does.
         FileManager.default.createFile(atPath: folder.appendingPathComponent(".stopping").path, contents: nil)
         endStreams()
     }
@@ -318,7 +318,7 @@ func run(_ command: String, _ args: [String]) async throws {
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 // Opened from Finder: start the menu bar app. In a terminal, no arguments means the usage text.
-let menuApp = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/Meeting Assistant Menu.app")
+let menuApp = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/Otto Menu.app")
 if arguments.isEmpty, isatty(STDOUT_FILENO) == 0, FileManager.default.fileExists(atPath: menuApp.path) {
     NSWorkspace.shared.openApplication(at: menuApp, configuration: NSWorkspace.OpenConfiguration()) { _, error in
         if let error { fail("error: cannot open the menu bar app: \(error.localizedDescription)") }

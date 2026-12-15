@@ -1,13 +1,13 @@
 #!/bin/zsh
-# Packs "Meeting Assistant.app" into meetcap/dist/meeting-assistant-<version>.dmg and prints the path.
+# Packs "Otto.app" into meetcap/dist/otto-<version>.dmg and prints the path.
 set -euo pipefail
 root=${0:A:h:h}
-app="$root/meetcap/dist/Meeting Assistant.app"
+app="$root/meetcap/dist/Otto.app"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-dmg=$root/meetcap/dist/meeting-assistant-$version.dmg
+dmg=$root/meetcap/dist/otto-$version.dmg
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
-ditto "$app" "$staging/Meeting Assistant.app"
+ditto "$app" "$staging/Otto.app"
 ln -s /Applications "$staging/Applications"
-hdiutil create -quiet -volname "Meeting Assistant" -srcfolder "$staging" -ov -format UDZO "$dmg"
+hdiutil create -quiet -volname "Otto" -srcfolder "$staging" -ov -format UDZO "$dmg"
 echo "$dmg"

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A finished meeting: a folder made by `meet start` that has a summary.
+/// A finished meeting: a folder made by `otto start` that has a summary.
 struct Meeting: Equatable {
     var folder: URL
     var title: String
@@ -9,7 +9,7 @@ struct Meeting: Equatable {
     var summary: URL { folder.appendingPathComponent("summary.md") }
     var notes: URL { folder.appendingPathComponent("notes.md") }
 
-    /// Same folder as `meet`: `MEET_ROOT`, else `meetingsDir` in the config file, else `~/Meetings`.
+    /// Same folder as `otto`: `MEET_ROOT`, else `meetingsDir` in the config file, else `~/Meetings`.
     static var root: URL { root() }
 
     static func root(environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -18,7 +18,7 @@ struct Meeting: Equatable {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         struct Config: Decodable { var meetingsDir: String? }
-        // `meet` refuses a path that isn't full, so this one shows the default rather than guess.
+        // `otto` refuses a path that isn't full, so this one shows the default rather than guess.
         if let data = try? Data(contentsOf: configFile), let dir = (try? JSONDecoder().decode(Config.self, from: data))?.meetingsDir,
            dir == "~" || dir.hasPrefix("~/") || dir.hasPrefix("/") {
             return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
@@ -26,7 +26,7 @@ struct Meeting: Equatable {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Meetings", isDirectory: true)
     }
 
-    /// Nil for anything without a `meeting.json` (a folder `meet` didn't make), a dated name and a summary.
+    /// Nil for anything without a `meeting.json` (a folder `otto` didn't make), a dated name and a summary.
     init?(folder: URL, calendar: Calendar = .current) {
         // YYYY-MM-DD-HHMM-<slug>
         guard let match = folder.lastPathComponent.wholeMatch(of: /(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)-(.+)/),

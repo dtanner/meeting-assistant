@@ -14,15 +14,15 @@ label:has(:checked){opacity:.45;text-decoration:line-through}
 <h1>Test meeting checklist</h1>
 
 <h2>Alone, any time before (about 1 minute of attention)</h2>
-<label><input type="checkbox"><code>meet start "solo"</code>, then go do something else. Don't run <code>just build</code> or <code>just check</code> meanwhile</label>
+<label><input type="checkbox"><code>otto start "solo"</code>, then go do something else. Don't run <code>just build</code> or <code>just check</code> meanwhile</label>
 <label><input type="checkbox">Ask something with ctrl+opt+o</label>
 <label><input type="checkbox">After 32 minutes or more, ask with "Hey Otto, …". It should answer exactly once (the monitor restarts at 30)</label>
-<label><input type="checkbox"><code>meet stop</code> from a second terminal</label>
+<label><input type="checkbox"><code>otto stop</code> from a second terminal</label>
 
 <h2>With friends: Slack huddle, 3–4 people, 8 minutes</h2>
 <p>Speaker names need at least 3 separate turns per person, so short turns beat long stories. Notes update every 3 minutes instead of 10.</p>
 <label><input type="checkbox">Open the huddle in its own window</label>
-<label><input type="checkbox"><code>meet start "test huddle" -- --config ~/code/meeting-assistant/docs/test-config.json</code>; you can still hear each other</label>
+<label><input type="checkbox"><code>otto start "test huddle" -- --config ~/code/meeting-assistant/docs/test-config.json</code>; you can still hear each other</label>
 <label><input type="checkbox"><b>0–3 min:</b> go around the group, one at a time, a sentence or two each, at least 4 rounds. Don't ask Claude anything; it should stay quiet</label>
 <label><input type="checkbox"><b>3 min:</b> Claude says "Notes updated."</label>
 <label><input type="checkbox"><b>3–5 min:</b> ask with ctrl+opt+o: "what did &lt;name&gt; say about …?"</label>
@@ -30,11 +30,11 @@ label:has(:checked){opacity:.45;text-decoration:line-through}
 <label><input type="checkbox">Right after a friend speaks: "Hey Otto, that was &lt;name&gt;"</label>
 <label><input type="checkbox"><b>5–6 min:</b> two friends talk over each other for 20 seconds</label>
 <label><input type="checkbox"><b>6–8 min:</b> agree on one decision and give one friend a task</label>
-<label><input type="checkbox"><code>meet stop</code> from a second terminal; you can still hear each other. Friends can leave</label>
+<label><input type="checkbox"><code>otto stop</code> from a second terminal; you can still hear each other. Friends can leave</label>
 
 <h2>Afterwards, alone</h2>
 <label><input type="checkbox"><code>summary.md</code> has the decision and the task, with the right owner</label>
-<label><input type="checkbox"><code>meet tail --all</code>: the right person on each line, apart from the crosstalk</label>
+<label><input type="checkbox"><code>otto tail --all</code>: the right person on each line, apart from the crosstalk</label>
 <label><input type="checkbox"><code>speakers.json</code>: most friends show <code>"source": "auto"</code>; the one you named shows <code>"manual"</code></label>
 
 </body></html>

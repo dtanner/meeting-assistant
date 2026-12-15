@@ -20,7 +20,7 @@ while (( $# )); do
 done
 
 [[ -f $samples/conversation.wav ]] || "$root/scripts/render-conversation.sh"
-slack_on_mic() { "$root/dist/Meeting Assistant.app/Contents/MacOS/meetcap" processes | grep -i slack | grep -i record >/dev/null }
+slack_on_mic() { "$root/dist/Otto.app/Contents/MacOS/meetcap" processes | grep -i slack | grep -i record >/dev/null }
 if [[ -n $huddle ]]; then
     slack_on_mic || {
         echo "Slack is not using the mic. Start a huddle (unmuted) and run this again." >&2; exit 1; }

@@ -1,11 +1,19 @@
 import Foundation
 
-/// What the Start Meeting menu needs: the saved folders in the config file, whether a meeting is running, and a way to run `meet`.
+/// What the Start Meeting menu needs: the saved folders in the config file, whether a meeting is running, and a way to run `otto`.
 enum StartMeeting {
-    static let configFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/meeting-assistant/config.json")
+    static let configFile: URL = {
+        // `~/.config/meeting-assistant` until version 0.6.0. Moved as meetcap's Config.moveOldFolder does.
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+        let old = config.appendingPathComponent("meeting-assistant"), new = config.appendingPathComponent("otto")
+        let files = FileManager.default
+        if (try? files.attributesOfItem(atPath: old.path)) != nil, (try? files.attributesOfItem(atPath: new.path)) == nil {
+            try? files.moveItem(at: old, to: new)
+        }
+        return new.appendingPathComponent("config.json")
+    }()
 
-    /// Names of the saved folders in the order of the file; none without a file, nil if it can't be read. `meet` reads the rest.
+    /// Names of the saved folders in the order of the file; none without a file, nil if it can't be read. `otto` reads the rest.
     static func folders(in file: URL = configFile) -> [String]? {
         struct Folder: Decodable { var name: String }
         struct Config: Decodable { var folders: [Folder]? }
@@ -15,7 +23,7 @@ enum StartMeeting {
         return config.folders?.map(\.name) ?? []
     }
 
-    /// The same check as `meet`: the last meeting's meetcap is alive.
+    /// The same check as `otto`: the last meeting's meetcap is alive.
     static func isRecording(in root: URL = Meeting.root) -> Bool {
         func text(_ file: URL) -> String? {
             (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,12 +34,12 @@ enum StartMeeting {
         return kill(pid, 0) == 0 || errno == EPERM
     }
 
-    /// `meet` in the "Meeting Assistant.app" around this one.
+    /// `otto` in the "Otto.app" around this one.
     static let meet = Bundle.main.bundleURL
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Resources/meet/meet")
+        .appendingPathComponent("Resources/otto/otto")
 
-    /// Runs `meet`. `done` gets what it printed if it ended with an error, else nil.
+    /// Runs `otto`. `done` gets what it printed if it ended with an error, else nil.
     static func run(_ arguments: [String], done: @escaping @MainActor (String?) -> Void) {
         let process = Process()
         process.executableURL = meet

@@ -22,7 +22,7 @@ struct TriggerEvent: Codable, Equatable {
     }
 }
 
-/// Appends one JSON line per event. Opened with O_APPEND, because `meet stop` appends to the same file.
+/// Appends one JSON line per event. Opened with O_APPEND, because `otto stop` appends to the same file.
 final class EventWriter: Sendable {
     private let handle: FileHandle
 

@@ -1,4 +1,4 @@
-"""python3 -m unittest discover -s meet/tests"""
+"""python3 -m unittest discover -s otto/tests"""
 import contextlib
 import io
 import json
@@ -16,7 +16,7 @@ import unittest.mock
 from datetime import datetime, timedelta
 from pathlib import Path
 
-MEET = Path(__file__).resolve().parent.parent / "meet"
+OTTO = Path(__file__).resolve().parent.parent / "otto"
 
 
 class MeetTest(unittest.TestCase):
@@ -27,8 +27,8 @@ class MeetTest(unittest.TestCase):
         self.env = dict(os.environ, MEET_DIR=str(self.dir))
         self.addCleanup(self.tmp.cleanup)
 
-    def meet(self, *args):
-        out = subprocess.run([str(MEET), *args], env=self.env, capture_output=True, text=True)
+    def otto(self, *args):
+        out = subprocess.run([str(OTTO), *args], env=self.env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout.splitlines()
 
@@ -38,40 +38,40 @@ class MeetTest(unittest.TestCase):
 
     def test_sorts_and_names(self):
         self.write("[12:00:05] Speaker 1: b\n[12:00:01] Dan: a\n[12:00:09] Speaker 2: c: d\n[12:00:10] Dan: half")
-        self.meet("name", "Speaker 1", "Priya Shah")
-        self.assertEqual(self.meet("tail", "--all"), [
+        self.otto("name", "Speaker 1", "Priya Shah")
+        self.assertEqual(self.otto("tail", "--all"), [
             "[12:00:01] Dan: a", "[12:00:05] Priya Shah (Speaker 1): b", "[12:00:09] Speaker 2: c: d"])
 
     def test_midnight(self):
         self.write("[23:59:50] Dan: a\n[00:00:03] Dan: c\n[23:59:58] Dan: b\n[00:00:09] Dan: d\n")
-        self.assertEqual([l[-1] for l in self.meet("tail", "--all")], list("abcd"))
+        self.assertEqual([l[-1] for l in self.otto("tail", "--all")], list("abcd"))
 
     def test_new_prints_each_line_once(self):
         self.write("[12:00:01] Dan: é\n[12:00:02] Dan: b\n")
-        self.assertEqual(len(self.meet("tail", "--new")), 2)
-        self.assertEqual(self.meet("tail", "--new"), ["(no lines)"])
+        self.assertEqual(len(self.otto("tail", "--new")), 2)
+        self.assertEqual(self.otto("tail", "--new"), ["(no lines)"])
         # A line that started earlier but was written later is still new.
         self.write("[12:00:00] Speaker 1: late\n", "a")
-        self.assertEqual(self.meet("tail", "--new"), ["[12:00:00] Speaker 1: late"])
+        self.assertEqual(self.otto("tail", "--new"), ["[12:00:00] Speaker 1: late"])
 
     def test_minutes(self):
         now = datetime.now()
         self.dir = self.dir.rename(self.dir.parent / f"{now - timedelta(minutes=10):%Y-%m-%d-%H%M}-x")
         self.env["MEET_DIR"] = str(self.dir)
         self.write(f"[{now - timedelta(minutes=8):%H:%M:%S}] Dan: old\n[{now - timedelta(minutes=1):%H:%M:%S}] Dan: new\n")
-        self.assertEqual([l.split()[-1] for l in self.meet("tail", "--minutes", "3")], ["new"])
+        self.assertEqual([l.split()[-1] for l in self.otto("tail", "--minutes", "3")], ["new"])
 
     def test_name_keeps_the_rest_and_rejects_other_labels(self):
         (self.dir / "speakers.json").write_text(json.dumps(
             {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Al", "source": "auto"}}}))
-        self.meet("name", "Speaker 1", "Priya")
+        self.otto("name", "Speaker 1", "Priya")
         saved = json.loads((self.dir / "speakers.json").read_text())
         self.assertEqual(saved, {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Priya", "source": "manual"}}})
-        bad = subprocess.run([str(MEET), "name", "Dan", "X"], env=self.env, capture_output=True)
+        bad = subprocess.run([str(OTTO), "name", "Dan", "X"], env=self.env, capture_output=True)
         self.assertNotEqual(bad.returncode, 0)
 
     def watch(self, seconds):
-        p = subprocess.Popen([str(MEET), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([str(OTTO), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
         time.sleep(seconds)
         ended = p.poll() is not None
         p.kill()
@@ -91,7 +91,7 @@ class MeetTest(unittest.TestCase):
     def test_watch_reports_a_dead_capture(self):
         sleeper = subprocess.Popen(["sleep", "60"])
         (self.dir / "meetcap.pid").write_text(str(sleeper.pid))
-        p = subprocess.Popen([str(MEET), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
+        p = subprocess.Popen([str(OTTO), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)
         time.sleep(0.6)
         sleeper.kill()
         sleeper.wait()
@@ -100,11 +100,11 @@ class MeetTest(unittest.TestCase):
         lines = p.communicate()[0].splitlines()
         self.assertEqual([json.loads(l)["type"] for l in lines], ["error"])
 
-    def load(self, path=MEET):
-        # `meet` has no .py suffix, so a plain import can't find it.
-        module = types.ModuleType("meet")
+    def load(self, path=OTTO):
+        # `otto` has no .py suffix, so a plain import can't find it.
+        module = types.ModuleType("otto")
         module.__file__ = str(path)
-        exec(compile(MEET.read_text(), str(path), "exec"), module.__dict__)
+        exec(compile(OTTO.read_text(), str(path), "exec"), module.__dict__)
         return module
 
     def test_meetings_folder(self):
@@ -121,11 +121,11 @@ class MeetTest(unittest.TestCase):
             self.assertEqual(module.root(), Path("/tmp/test-meetings"))
 
     def test_finds_the_app(self):
-        app = Path(self.tmp.name).resolve() / "Meeting Assistant.app"
-        installed = self.load(app / "Contents/Resources/meet/meet")
+        app = Path(self.tmp.name).resolve() / "Otto.app"
+        installed = self.load(app / "Contents/Resources/otto/otto")
         self.assertEqual(installed.MEETCAP, app / "Contents/MacOS/meetcap")
-        self.assertEqual(installed.APP_SCRIPT, app / "Contents/Resources/meet/meetcap-app.sh")
-        self.assertEqual(self.load().APP, MEET.parent.parent / "meetcap/dist/Meeting Assistant.app")
+        self.assertEqual(installed.APP_SCRIPT, app / "Contents/Resources/otto/meetcap-app.sh")
+        self.assertEqual(self.load().APP, OTTO.parent.parent / "meetcap/dist/Otto.app")
 
     def test_prompt_names_the_user(self):
         config = {"userName": "Ana", "codeDirs": []}
@@ -177,11 +177,11 @@ class MeetTest(unittest.TestCase):
                 chosen(name)
 
     def open_tab(self, terminal, folder="It's {folder}"):
-        """What `meet open` runs: the terminal command's arguments, and the arguments its script gives `meet`."""
+        """What `otto open` runs: the terminal command's arguments, and the arguments its script gives `otto`."""
         base = Path(self.tmp.name).resolve()
         here = base / "it's here"
         here.mkdir()
-        fake = here / "meet"
+        fake = here / "otto"
         fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "$PWD" > "{base}/started"\n')
         bin = base / "bin"
         bin.mkdir()
@@ -229,7 +229,7 @@ class MeetTest(unittest.TestCase):
         module.MEETCAP = base / "meetcap"
         module.MEETCAP.write_text("""#!/usr/bin/env python3
 import json, sys
-config = json.load(open(sys.argv[3]))
+config = json.load(open(sys.argv[3])) if sys.argv[2:] else {}
 sys.exit("rejected") if config.get("hotkey") == "bad" else print(json.dumps({"retentionDays": 7}))
 """)
         module.MEETCAP.chmod(0o755)
@@ -317,7 +317,7 @@ exit 0
     def test_one_start_at_a_time(self):
         module = self.load()
         module.ROOT = Path(self.tmp.name) / "Meetings"
-        module.MEETCAP = MEET
+        module.MEETCAP = OTTO
         lock = module.ROOT / ".starting"
         other = subprocess.Popen(["sleep", "60"])
         self.addCleanup(other.kill)
@@ -397,17 +397,17 @@ exit 0
         self.assertEqual({f.name for f in by_hand.iterdir()}, raw)
 
     def test_version(self):
-        out = self.meet("version")
-        self.assertRegex(out[0], r"^meet \d+\.\d+\.\d+ \(checkout: ")
-        self.assertEqual(self.meet("--version"), out)
+        out = self.otto("version")
+        self.assertRegex(out[0], r"^otto \d+\.\d+\.\d+ \(checkout: ")
+        self.assertEqual(self.otto("--version"), out)
 
-        contents = Path(self.tmp.name) / "Meeting Assistant.app/Contents"
-        installed = contents / "Resources/meet/meet"
+        contents = Path(self.tmp.name) / "Otto.app/Contents"
+        installed = contents / "Resources/otto/otto"
         installed.parent.mkdir(parents=True)
-        shutil.copy(MEET, installed)
+        shutil.copy(OTTO, installed)
         (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "1.2.3"}))
         out = subprocess.run([str(installed), "version"], capture_output=True, text=True)
-        self.assertEqual(out.stdout, "meet 1.2.3\n", out.stderr)
+        self.assertEqual(out.stdout, "otto 1.2.3\n", out.stderr)
 
 
 if __name__ == "__main__":

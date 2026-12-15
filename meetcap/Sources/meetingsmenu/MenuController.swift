@@ -17,8 +17,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if UserDefaults.standard.object(forKey: place) == nil { UserDefaults.standard.set(300, forKey: place) }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = Self.itemName
-        item.button?.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Meeting Assistant")
-        item.button?.toolTip = "Meeting Assistant"
+        item.button?.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Otto")
+        item.button?.toolTip = "Otto"
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -235,7 +235,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         let main = NSMenu()
-        for submenu in [NSMenu(title: "Meeting Assistant"), edit, window] {
+        for submenu in [NSMenu(title: "Otto"), edit, window] {
             let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             item.submenu = submenu
             main.addItem(item)

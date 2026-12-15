@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """Runs a meeting: capture in the background, Claude Code in this terminal.
 
-  meet start ["purpose"] [--folder NAME_OR_PATH] [--model M] [-- meetcap listen options]
+  otto start ["purpose"] [--folder NAME_OR_PATH] [--model M] [-- meetcap listen options]
                                      Claude gets the CLAUDE.md and skills of the folder, or else of the git repo it
                                      is run in. NAME is a saved folder
-  meet open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
-  meet folder add NAME PATH          save a folder you often have meetings about
-  meet folder remove NAME            forget it; the folder itself and its meetings stay
-  meet resume                        reopen Claude for the running meeting
-  meet stop [--timeout SECONDS]      stop capture, wait for the summary
-  meet stop --no-wait                stop capture; the Claude session writes the summary
-  meet status
-  meet version                       also: meet --version
+  otto open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
+  otto folder add NAME PATH          save a folder you often have meetings about
+  otto folder remove NAME            forget it; the folder itself and its meetings stay
+  otto resume                        reopen Claude for the running meeting
+  otto stop [--timeout SECONDS]      stop capture, wait for the summary
+  otto stop --no-wait                stop capture; the Claude session writes the summary
+  otto status
+  otto version                       also: otto --version
 
 Quitting Claude while recording asks whether to end the meeting.
 
 Used by the Claude session:
-  meet watch                         print each event once, continuing after a restart
-  meet tail --minutes N | --new | --all
-  meet name "Speaker 2" "Priya"
+  otto watch                         print each event once, continuing after a restart
+  otto tail --minutes N | --new | --all
+  otto name "Speaker 2" "Priya"
 """
 import argparse
 import datetime as dt
@@ -36,20 +36,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CAP = HERE.parent / "meetcap"
-if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # installed: Meeting Assistant.app/Contents/Resources/meet
+if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # installed: Otto.app/Contents/Resources/otto
     APP, APP_SCRIPT = HERE.parents[2], HERE / "meetcap-app.sh"
 else:
-    APP, APP_SCRIPT = CAP / "dist/Meeting Assistant.app", CAP / "scripts/meetcap-app.sh"
+    APP, APP_SCRIPT = CAP / "dist/Otto.app", CAP / "scripts/meetcap-app.sh"
 MEETCAP = APP / "Contents/MacOS/meetcap"
 ROOT = None  # the meetings folder, found by root()
-CONFIG = Path.home() / ".config/meeting-assistant/config.json"
+CONFIG = Path.home() / ".config/otto/config.json"
 # What was said, word for word. meetcap.log repeats every transcript line.
 RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
 LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ([^:]+): (.*)$")
 
 
 def die(message):
-    sys.exit(f"meet: {message}")
+    sys.exit(f"otto: {message}")
 
 
 def root():
@@ -69,7 +69,7 @@ def current():
     try:
         folder = Path((root() / ".current").read_text().strip())
     except FileNotFoundError:
-        die("no meeting yet; run: meet start \"purpose\"")
+        die("no meeting yet; run: otto start \"purpose\"")
     if not folder.is_dir():
         die(f"the last meeting's folder is gone: {folder}")
     return folder
@@ -225,7 +225,7 @@ def load_config(path=None):
 
 
 def purge(days):
-    """Deletes the raw files of meetings that last wrote to one more than `days` ago. Only folders `meet start` made
+    """Deletes the raw files of meetings that last wrote to one more than `days` ago. Only folders `otto start` made
     count, so anything else in the meetings folder is left alone."""
     limit = time.time() - days * 86400
     for info in sorted(root().glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/meeting.json")):
@@ -237,7 +237,7 @@ def purge(days):
             for f in raw:
                 f.unlink()
         except OSError as error:
-            print(f"meet: could not purge {folder}: {error}", file=sys.stderr)
+            print(f"otto: could not purge {folder}: {error}", file=sys.stderr)
             continue
         print(f"purged the raw transcript of {folder}")
 
@@ -273,6 +273,8 @@ def chosen_folder(args, config):
 def edit_folders(edit):
     """Rewrites the saved folders in the config file. Everything else in it stays, unknown keys included, and a file
     meetcap rejects is never written over."""
+    if not CONFIG.exists():
+        load_config()  # meetcap moves the config folder of versions before 0.6.0 into place
     path = CONFIG.resolve()  # a link into a dotfiles repo stays a link
     root = {}
     if path.exists():
@@ -320,8 +322,8 @@ def cmd_folder(args):
 def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=False):
     # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
     allow = [
-        "Bash(meet tail:*)", "Bash(meet name:*)", "Bash(meet watch)", "Monitor(meet watch)",
-        "Bash(meet stop --no-wait)", "WebSearch", "Agent",
+        "Bash(otto tail:*)", "Bash(otto name:*)", "Bash(otto watch)", "Monitor(otto watch)",
+        "Bash(otto stop --no-wait)", "WebSearch", "Agent",
         f"Edit(/{folder}/notes.md)", f"Edit(/{folder}/summary.md)",
     ]
     code = meeting.get("codeDir")
@@ -357,7 +359,7 @@ def run_claude(folder, config, meeting, resume=False):
     def hang_up(*_):
         # The terminal window was closed. `finish` gets its own session, so it outlives this one.
         null = subprocess.DEVNULL
-        subprocess.Popen([sys.executable, str(HERE / "meet"), "finish"], env=claude_env(folder), stdin=null, stdout=null,
+        subprocess.Popen([sys.executable, str(HERE / "otto"), "finish"], env=claude_env(folder), stdin=null, stdout=null,
                          stderr=null, start_new_session=True)
         os._exit(129)
 
@@ -365,12 +367,12 @@ def run_claude(folder, config, meeting, resume=False):
     try:
         subprocess.run(command, cwd=folder, env=claude_env(folder))
     except FileNotFoundError:
-        print("meet: claude is not installed or not on PATH", file=sys.stderr)
+        print("otto: claude is not installed or not on PATH", file=sys.stderr)
         if capture_running(folder):
-            print("meet: still recording; `meet stop --no-wait` ends it.")
+            print("otto: still recording; `otto stop --no-wait` ends it.")
         return
     if capture_running(folder) and not ask_to_end():
-        print("meet: still recording. `meet resume` reopens Claude; `meet stop` ends the meeting.")
+        print("otto: still recording. `otto resume` reopens Claude; `otto stop` ends the meeting.")
         return
     finish(folder, config, meeting)
 
@@ -404,11 +406,11 @@ def finish(folder, config, meeting):
     if has_summary(folder):
         return
     if not complete_lines(folder / "transcript.txt")[0].strip():
-        print("meet: nothing was said, so there is no summary")
+        print("otto: nothing was said, so there is no summary")
         return
     print("writing the summary...", flush=True)
     prompt = ("The meeting is over and nobody is here to answer. Don't start the monitor. Do now what the `stop` event asks "
-              "for: run `meet tail --all` and write summary.md.")
+              "for: run `otto tail --all` and write summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
         command = claude_command(folder, config, meeting, prompt, resume, once=True)
@@ -416,7 +418,7 @@ def finish(folder, config, meeting):
             subprocess.run(command, cwd=folder, env=claude_env(folder), stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, timeout=300)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
-            print(f"meet: {error}", file=sys.stderr)
+            print(f"otto: {error}", file=sys.stderr)
             break
         if has_summary(folder):
             print(f"summary: {folder / 'summary.md'}")
@@ -430,7 +432,7 @@ def cmd_finish(args):
 
 
 def starting_pid():
-    """The `meet start` that is still starting capture, if any. A first start downloads models for minutes before
+    """The `otto start` that is still starting capture, if any. A first start downloads models for minutes before
     capture writes its pid file, so `.current` can't tell yet."""
     try:
         pid = int((root() / ".starting").read_text())
@@ -489,13 +491,13 @@ def start_capture(folder, extra):
 
 def check_can_start():
     if not MEETCAP.exists():
-        die(f"no Meeting Assistant.app; run {CAP}/scripts/build-app.sh")
+        die(f"no Otto.app; run {CAP}/scripts/build-app.sh")
     if pid := starting_pid():
         already_starting(pid)
     if (root() / ".current").exists():
         last = Path((root() / ".current").read_text().strip())
         if capture_running(last):
-            die(f"already recording in {last}; run: meet stop")
+            die(f"already recording in {last}; run: otto stop")
 
 
 def cmd_open(args):
@@ -506,14 +508,14 @@ def cmd_open(args):
         saved = args.folder.lower() in [f["name"].lower() for f in config["folders"]]
         before, command = "", ["start", "--folder", name if saved else str(path)]
     else:
-        # Away from any repo the terminal may open in, which `meet start` would take as the folder.
+        # Away from any repo the terminal may open in, which `otto start` would take as the folder.
         before, command = "cd\n", ["start"]
         path, name = Path.home(), "Meeting"
     # The terminal gets a script, because that is the one thing every terminal can open without extra permissions.
-    fd, script = tempfile.mkstemp(prefix="meet-", suffix=".command")
+    fd, script = tempfile.mkstemp(prefix="otto-", suffix=".command")
     with os.fdopen(fd, "w") as f:
         export = f"export MEET_ROOT={shlex.quote(str(root()))}\n" if os.environ.get("MEET_ROOT") else ""
-        f.write(f'#!/bin/sh\nrm -f "$0"\n{export}{before}exec {shlex.join([str(HERE / "meet"), *command])}\n')
+        f.write(f'#!/bin/sh\nrm -f "$0"\n{export}{before}exec {shlex.join([str(HERE / "otto"), *command])}\n')
     os.chmod(script, 0o700)
     values = {"{script}": script, "{folder}": str(path), "{name}": name}
     command = [re.sub(r"\{(script|folder|name)\}", lambda m: values[m[0]], part) for part in config["terminal"]]
@@ -526,7 +528,7 @@ def cmd_open(args):
     if problem is None:
         return
     # A meeting about to begin matters more than which terminal it is in.
-    print(f"meet: the `terminal` command in the config file failed ({problem}); using Terminal", file=sys.stderr)
+    print(f"otto: the `terminal` command in the config file failed ({problem}); using Terminal", file=sys.stderr)
     if Path(script).exists() and subprocess.run(["open", "-a", "Terminal", script]).returncode:
         die("could not open a terminal")
 
@@ -609,7 +611,7 @@ def cmd_version(args):
         plist, note = APP / "Contents/Info.plist", ""
     else:  # a checkout's code may be newer than the version in its Info.plist
         plist, note = CAP / "Support/Info.plist", f" (checkout: {HERE.parent})"
-    print(f"meet {plistlib.loads(plist.read_bytes())['CFBundleShortVersionString']}{note}")
+    print(f"otto {plistlib.loads(plist.read_bytes())['CFBundleShortVersionString']}{note}")
 
 
 def main():
@@ -619,7 +621,7 @@ def main():
     if argv[:1] == ["start"] and "--" in argv:
         split = argv.index("--")
         argv, extra = argv[:split], argv[split + 1:]
-    parser = argparse.ArgumentParser(prog="meet", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="otto", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     p = sub.add_parser("start")
     p.add_argument("purpose", nargs="?")

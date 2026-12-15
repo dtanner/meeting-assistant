@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The menu bar app inside "Meeting Assistant.app". build-app.sh sets the version from Info.plist. -->
+<!-- The menu bar app inside "Otto.app". build-app.sh sets the version from Info.plist. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Meeting Assistant Menu</string>
+	<string>Otto Menu</string>
 	<key>CFBundleExecutable</key>
 	<string>meetingsmenu</string>
 	<key>CFBundleIconFile</key>
@@ -12,7 +12,7 @@
 	<key>CFBundleIdentifier</key>
 	<string>com.dantanner.meetcap.menu</string>
 	<key>CFBundleName</key>
-	<string>Meeting Assistant Menu</string>
+	<string>Otto Menu</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

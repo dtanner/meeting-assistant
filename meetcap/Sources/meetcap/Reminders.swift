@@ -113,7 +113,7 @@ final class ReminderRun: NSObject, UNUserNotificationCenterDelegate {
         clock = Task { [rules, callApps] in
             do {
                 if try await !center.requestAuthorization(options: [.alert, .sound]) {
-                    report("[reminders: notifications are off; allow Meeting Assistant in System Settings > Notifications]")
+                    report("[reminders: notifications are off; allow Otto in System Settings > Notifications]")
                 }
             } catch {
                 report("[reminders: \(error.localizedDescription)]")
