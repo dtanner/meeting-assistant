@@ -22,6 +22,8 @@ struct Config: Codable, Equatable {
     var callEndedReminderMinutes = 2.0
     var quietReminderMinutes = 15.0
     var longMeetingReminderHours = 3.0
+    /// Where `meet` makes the meeting folders, and where the menu bar app looks for them. `~` is the home folder.
+    var meetingsDir = "~/Meetings"
     /// Days to keep transcript.txt, asks.txt and meetcap.log (used by `meet`).
     var retentionDays = 7
     /// Model of the meeting session (used by `meet`).
@@ -55,6 +57,7 @@ struct Config: Codable, Equatable {
         callEndedReminderMinutes = try value(.callEndedReminderMinutes, d.callEndedReminderMinutes)
         quietReminderMinutes = try value(.quietReminderMinutes, d.quietReminderMinutes)
         longMeetingReminderHours = try value(.longMeetingReminderHours, d.longMeetingReminderHours)
+        meetingsDir = try value(.meetingsDir, d.meetingsDir)
         retentionDays = try value(.retentionDays, d.retentionDays)
         defaultModel = try value(.defaultModel, d.defaultModel)
         codeDirs = try value(.codeDirs, d.codeDirs)
@@ -82,6 +85,8 @@ struct Config: Codable, Equatable {
         else { throw MeetcapError("\(url.path): every folder needs a name of its own and a path") }
         guard config.terminal.first?.isEmpty == false, config.terminal.contains(where: { $0.contains("{script}") })
         else { throw MeetcapError("\(url.path): terminal has no {script}") }
+        guard config.meetingsDir == "~" || config.meetingsDir.hasPrefix("~/") || config.meetingsDir.hasPrefix("/")
+        else { throw MeetcapError("\(url.path): meetingsDir is not a full path; start it with / or ~/") }
         guard config.micChannel >= 1 else { throw MeetcapError("\(url.path): micChannel starts at 1") }
         return config
     }

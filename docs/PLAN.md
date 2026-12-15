@@ -23,7 +23,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Launch | `meet start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `meet stop --no-wait`; or quit Claude, and `meet` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `meet stop` from another terminal still works |
 | Model | Default Sonnet 5.5 (`claude-sonnet-5-5`). For hard questions the session hands off to an Opus 5.5 subagent (Agent tool, `model: opus`). `--model` overrides the default |
 | Claude permissions | Read code/docs, web search, write files in the meeting folder, external actions (Slack/Jira via MCP) with per-action approval |
-| Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`. Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
+| Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`; the folder is `meetingsDir` in the config file, default `~/Meetings`, read by `meet` and the menu bar app, with `MEET_ROOT` as an override for tests (decided 2026-12-14, issue #4). Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
 | Consent | No tooling; Dan handles it |
 | Billing | Personal dev: Claude Pro subscription (watch usage limits). Work: Console/API billing, budget < ~$200/mo |
 | Config | `~/.config/meeting-assistant/config.json` (wake phrases, hotkey, app bundle IDs, notes interval, retention days, default model) |
@@ -230,6 +230,7 @@ Phase 6c notes (2026-12-14):
 - [x] `folders` and `terminal` in the config file, `meet start --folder`, `meet open`
 - [x] Start Meeting in the menu bar app: No Folder, saved folders, Choose Folder…, greyed out while recording
 - [x] Keep a chosen folder in the menu, Remove Folder, Open Config File; `meet folder add | remove` do the writing
+- [x] `meetingsDir` in the config file for `meet` and the menu bar app (issue #4)
 - [ ] Montty opens a tab for a caller outside its panes (tednaleid/montty pull request 14, opened 2026-12-14)
 - [ ] A real meeting started from the menu
 - **Done when:** menu → Start Meeting → a saved folder gives a recording meeting in the chosen terminal

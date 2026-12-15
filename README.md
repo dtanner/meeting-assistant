@@ -27,7 +27,7 @@ This installs `Meeting Assistant.app` and the `meet` command. To upgrade later: 
 Do this before a real meeting:
 
 1. Open Meeting Assistant once from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent summaries](#reading-summaries).
-2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit.
+2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit. If you set [`meetingsDir`](#settings), trust that folder instead.
 3. Run `meet start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got.
 4. Say a few words, then type "end the meeting" to Claude. Your words should be in the transcript and `summary.md` in the new folder under `~/Meetings`.
 
@@ -130,6 +130,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `callEndedReminderMinutes` | `2` | Ask to end the meeting this long after the call ended. `0` turns it off |
 | `quietReminderMinutes` | `15` | Ask after this long without speech. `0` turns it off |
 | `longMeetingReminderHours` | `3` | Ask after this long, then every hour. `0` turns it off |
+| `meetingsDir` | `"~/Meetings"` | Where meetings are kept, read by `meet` and the menu bar app. A full path; `~` is your home folder. In `~/Documents` or another synced folder, iCloud or the sync app uploads the transcripts, and macOS may ask the first time Meeting Assistant opens it. Existing meetings are not moved |
 | `retentionDays` | `7` | Days to keep raw files |
 | `defaultModel` | `"claude-sonnet-5-5"` | Model of the meeting session |
 | `codeDirs` | `["~/code"]` | Folders Claude may read without asking. A `CLAUDE.md` directly in one of them is loaded at the start |
@@ -203,7 +204,7 @@ meet/meet stop        # from another terminal
 
 Plain `meet` is the installed release (`which meet` shows which copy that is). `meet/meet` and `meet/prompt.md` are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
-- Both copies share `~/.config/meeting-assistant/config.json` and `~/Meetings`, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `meet/meet` command. Don't record with both at once: they would compete for the hotkey
+- Both copies share `~/.config/meeting-assistant/config.json` and its meetings folder, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `meet/meet` command; it wins over `meetingsDir`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
 - To test the transcription alone, without a microphone or Claude: `swift run --package-path meetcap meetcap listen --input <audio file> --out /tmp/transcript.txt`
 

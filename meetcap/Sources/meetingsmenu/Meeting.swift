@@ -9,10 +9,19 @@ struct Meeting: Equatable {
     var summary: URL { folder.appendingPathComponent("summary.md") }
     var notes: URL { folder.appendingPathComponent("notes.md") }
 
-    /// Same folder as `meet`, `MEET_ROOT` included.
-    static var root: URL {
-        if let path = ProcessInfo.processInfo.environment["MEET_ROOT"], !path.isEmpty {
+    /// Same folder as `meet`: `MEET_ROOT`, else `meetingsDir` in the config file, else `~/Meetings`.
+    static var root: URL { root() }
+
+    static func root(environment: [String: String] = ProcessInfo.processInfo.environment,
+                     configFile: URL = StartMeeting.configFile) -> URL {
+        if let path = environment["MEET_ROOT"], !path.isEmpty {
             return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        struct Config: Decodable { var meetingsDir: String? }
+        // `meet` refuses a path that isn't full, so this one shows the default rather than guess.
+        if let data = try? Data(contentsOf: configFile), let dir = (try? JSONDecoder().decode(Config.self, from: data))?.meetingsDir,
+           dir == "~" || dir.hasPrefix("~/") || dir.hasPrefix("/") {
+            return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Meetings", isDirectory: true)
     }

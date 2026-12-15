@@ -65,6 +65,22 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     #expect(StartMeeting.isRecording(in: root))
 }
 
+@Test func findsTheMeetingsFolderLikeMeet() throws {
+    let dir = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("config.json")
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    #expect(Meeting.root(environment: [:], configFile: file).path == home.appendingPathComponent("Meetings").path)
+    for (text, path) in [(#"{"meetingsDir": "~/Documents/Meetings"}"#, home.appendingPathComponent("Documents/Meetings").path),
+                         (#"{"meetingsDir": "/tmp/m"}"#, "/tmp/m"),
+                         (#"{"meetingsDir": "relative"}"#, home.appendingPathComponent("Meetings").path),
+                         ("{ nope", home.appendingPathComponent("Meetings").path)] {
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        #expect(Meeting.root(environment: [:], configFile: file).path == path)
+    }
+    #expect(Meeting.root(environment: ["MEET_ROOT": "/tmp/test"], configFile: file).path == "/tmp/test")
+}
+
 @MainActor @Test func keepsAFolderOnlyWhenAsked() {
     let view = KeepFolderView()
     let folder = URL(fileURLWithPath: "/code/billing")

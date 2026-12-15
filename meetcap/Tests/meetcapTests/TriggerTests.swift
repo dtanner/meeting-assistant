@@ -158,6 +158,20 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
     }
 }
 
+@Test func meetingsDirIsAFullPath() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    #expect(Config().meetingsDir == "~/Meetings")
+    for good in ["~", "~/Documents/Meetings", "/Volumes/x/Meetings"] {
+        try JSONEncoder().encode(["meetingsDir": good]).write(to: url)
+        #expect(try Config.load(from: url).meetingsDir == good)
+    }
+    for bad in ["", "Meetings", "~ana/Meetings"] {
+        try JSONEncoder().encode(["meetingsDir": bad]).write(to: url)
+        #expect(throws: MeetcapError.self) { try Config.load(from: url) }
+    }
+}
+
 @Test func userNameMustFitATranscriptLine() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
     defer { try? FileManager.default.removeItem(at: url) }

@@ -12,6 +12,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -105,6 +106,19 @@ class MeetTest(unittest.TestCase):
         module.__file__ = str(path)
         exec(compile(MEET.read_text(), str(path), "exec"), module.__dict__)
         return module
+
+    def test_meetings_folder(self):
+        module = self.load()
+        reads = []
+        module.load_config = lambda: reads.append(1) or {"meetingsDir": "~/Documents/Meetings"}
+        with unittest.mock.patch.dict(os.environ, {"MEET_ROOT": ""}):
+            self.assertEqual(module.root(), Path.home() / "Documents/Meetings")
+            module.root()
+        self.assertEqual(len(reads), 1)
+        module = self.load()
+        module.load_config = lambda: self.fail("MEET_ROOT wins over the config file")
+        with unittest.mock.patch.dict(os.environ, {"MEET_ROOT": "/tmp/test-meetings"}):
+            self.assertEqual(module.root(), Path("/tmp/test-meetings"))
 
     def test_finds_the_app(self):
         app = Path(self.tmp.name).resolve() / "Meeting Assistant.app"

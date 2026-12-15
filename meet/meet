@@ -41,7 +41,7 @@ if HERE.parent.name == "Resources" and HERE.parents[2].suffix == ".app":  # inst
 else:
     APP, APP_SCRIPT = CAP / "dist/Meeting Assistant.app", CAP / "scripts/meetcap-app.sh"
 MEETCAP = APP / "Contents/MacOS/meetcap"
-ROOT = Path(os.environ.get("MEET_ROOT", Path.home() / "Meetings"))
+ROOT = None  # the meetings folder, found by root()
 CONFIG = Path.home() / ".config/meeting-assistant/config.json"
 # What was said, word for word. meetcap.log repeats every transcript line.
 RAW_FILES = ["transcript.txt", "asks.txt", "meetcap.log"]
@@ -52,6 +52,14 @@ def die(message):
     sys.exit(f"meet: {message}")
 
 
+def root():
+    """`MEET_ROOT`, else `meetingsDir` in the config file. The config is only read by the commands that need it."""
+    global ROOT
+    if ROOT is None:
+        ROOT = Path(os.environ.get("MEET_ROOT") or Path(load_config()["meetingsDir"]).expanduser())
+    return ROOT
+
+
 # --- the meeting folder
 
 def current():
@@ -59,7 +67,7 @@ def current():
     if os.environ.get("MEET_DIR"):
         return Path(os.environ["MEET_DIR"])
     try:
-        folder = Path((ROOT / ".current").read_text().strip())
+        folder = Path((root() / ".current").read_text().strip())
     except FileNotFoundError:
         die("no meeting yet; run: meet start \"purpose\"")
     if not folder.is_dir():
@@ -218,9 +226,9 @@ def load_config(path=None):
 
 def purge(days):
     """Deletes the raw files of meetings that last wrote to one more than `days` ago. Only folders `meet start` made
-    count, so anything else under ~/Meetings is left alone."""
+    count, so anything else in the meetings folder is left alone."""
     limit = time.time() - days * 86400
-    for info in sorted(ROOT.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/meeting.json")):
+    for info in sorted(root().glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/meeting.json")):
         folder = info.parent
         raw = [folder / name for name in RAW_FILES if (folder / name).is_file()]
         if folder.is_symlink() or not raw or max(f.stat().st_mtime for f in raw) > limit:
@@ -425,7 +433,7 @@ def starting_pid():
     """The `meet start` that is still starting capture, if any. A first start downloads models for minutes before
     capture writes its pid file, so `.current` can't tell yet."""
     try:
-        pid = int((ROOT / ".starting").read_text())
+        pid = int((root() / ".starting").read_text())
         os.kill(pid, 0)
         return pid
     except (FileNotFoundError, ValueError, ProcessLookupError):
@@ -439,27 +447,27 @@ def already_starting(pid):
 
 def claim_start():
     """Marks a start in progress, so a second one is refused until capture listens or this start gives up."""
-    ROOT.mkdir(exist_ok=True)
-    fd, draft = tempfile.mkstemp(dir=ROOT, prefix=".starting.")
+    root().mkdir(parents=True, exist_ok=True)
+    fd, draft = tempfile.mkstemp(dir=root(), prefix=".starting.")
     with os.fdopen(fd, "w") as f:
         f.write(f"{os.getpid()}\n")
     try:
         for _ in range(2):
             try:
-                os.link(draft, ROOT / ".starting")  # fails if it exists, and never shows a half-written file
+                os.link(draft, root() / ".starting")  # fails if it exists, and never shows a half-written file
                 return
             except FileExistsError:
                 if pid := starting_pid():
                     already_starting(pid)
-                (ROOT / ".starting").unlink(missing_ok=True)  # left by a start that was killed
-        die(f"could not create {ROOT / '.starting'}")
+                (root() / ".starting").unlink(missing_ok=True)  # left by a start that was killed
+        die(f"could not create {root() / '.starting'}")
     finally:
         os.unlink(draft)
 
 
 def release_start():
     if starting_pid() == os.getpid():
-        (ROOT / ".starting").unlink(missing_ok=True)
+        (root() / ".starting").unlink(missing_ok=True)
 
 
 def start_capture(folder, extra):
@@ -484,8 +492,8 @@ def check_can_start():
         die(f"no Meeting Assistant.app; run {CAP}/scripts/build-app.sh")
     if pid := starting_pid():
         already_starting(pid)
-    if (ROOT / ".current").exists():
-        last = Path((ROOT / ".current").read_text().strip())
+    if (root() / ".current").exists():
+        last = Path((root() / ".current").read_text().strip())
         if capture_running(last):
             die(f"already recording in {last}; run: meet stop")
 
@@ -504,8 +512,8 @@ def cmd_open(args):
     # The terminal gets a script, because that is the one thing every terminal can open without extra permissions.
     fd, script = tempfile.mkstemp(prefix="meet-", suffix=".command")
     with os.fdopen(fd, "w") as f:
-        root = f"export MEET_ROOT={shlex.quote(str(ROOT))}\n" if os.environ.get("MEET_ROOT") else ""
-        f.write(f'#!/bin/sh\nrm -f "$0"\n{root}{before}exec {shlex.join([str(HERE / "meet"), *command])}\n')
+        export = f"export MEET_ROOT={shlex.quote(str(root()))}\n" if os.environ.get("MEET_ROOT") else ""
+        f.write(f'#!/bin/sh\nrm -f "$0"\n{export}{before}exec {shlex.join([str(HERE / "meet"), *command])}\n')
     os.chmod(script, 0o700)
     values = {"{script}": script, "{folder}": str(path), "{name}": name}
     command = [re.sub(r"\{(script|folder|name)\}", lambda m: values[m[0]], part) for part in config["terminal"]]
@@ -537,7 +545,7 @@ def cmd_start(args):
             sys.exit(130)
         if status:
             die("capture did not start")
-        write_atomic(ROOT / ".current", f"{folder}\n")
+        write_atomic(root() / ".current", f"{folder}\n")
     finally:
         release_start()
     run_claude(folder, config, meeting)
@@ -545,7 +553,7 @@ def cmd_start(args):
 
 def new_meeting(args, config, code, purpose):
     purge(config["retentionDays"])
-    folder = ROOT / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(purpose)}"
+    folder = root() / f"{dt.datetime.now():%Y-%m-%d-%H%M}-{slug(purpose)}"
     try:
         folder.mkdir(mode=0o700)
     except FileExistsError:
