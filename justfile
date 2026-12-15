@@ -1,4 +1,7 @@
 plist := "meetcap/Support/Info.plist"
+app := justfile_directory() / "meetcap/dist/Otto.app"
+# Gitignored. Keeps the meetings of a local build apart from real ones.
+dev_meetings := justfile_directory() / "Meetings"
 
 # List the recipes
 default:
@@ -16,6 +19,29 @@ lint:
 # Build "meetcap/dist/Otto.app"
 build:
     meetcap/scripts/build-app.sh
+
+# Build, then start a meeting with this checkout, kept in "Meetings/" here. Takes the arguments of `otto start`
+[positional-arguments]
+run *args: not-recording build
+    MEET_ROOT="{{dev_meetings}}" otto/otto start "$@"
+
+# End the meeting started with `just run`, from another terminal
+stop:
+    MEET_ROOT="{{dev_meetings}}" otto/otto stop
+
+# Remove the build output. Meetings stay
+clean: not-recording
+    rm -rf meetcap/.build meetcap/dist
+
+# Delete the meetings started with `just run`
+[confirm("Delete every meeting in Meetings/, summaries included? [y/N]")]
+clean-meetings: not-recording
+    rm -rf "{{dev_meetings}}"
+
+# Building or cleaning would pull the app out from under a local build that is recording
+[private]
+not-recording:
+    @! pgrep -f "^{{app}}/Contents/MacOS/meetcap listen" >/dev/null || { echo "this checkout's Otto is recording; end that meeting first" >&2; exit 1; }
 
 # Everything CI runs
 check: test lint build
