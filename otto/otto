@@ -466,6 +466,7 @@ def run_claude(folder, config, meeting, resume=False):
         me, env = meeting["session"]["id"], dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
         for name in ("MEET_DIR", "OTTO_SESSION"):
             env.pop(name, None)
+        env["OTTO_RESUMED"] = str(folder)  # `cmd_left` leaves this meeting to the question below
     else:
         me = str(uuid.uuid4())
         env = claude_env(folder, me)
@@ -718,8 +719,10 @@ def cmd_left(args):
     """The SessionEnd hook of `otto skill install`. Nothing can ask at that point, so it says that the mic is still on."""
     session = json.load(sys.stdin).get("session_id")
     folder = last_started()
-    if os.environ.get("OTTO_SESSION") or not folder or not capture_running(folder) or replaced(folder, session):
+    if not folder or not capture_running(folder) or replaced(folder, session):
         return
+    if os.environ.get("OTTO_SESSION") or os.environ.get("OTTO_RESUMED") == str(folder):
+        return  # the `otto` that opened the session asks whether to end the meeting
     purpose = json.loads((folder / "meeting.json").read_text())["purpose"]
     otto = otto_command()
     if os.environ.get("MEET_ROOT"):

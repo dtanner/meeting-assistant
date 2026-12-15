@@ -448,6 +448,8 @@ exit 0
         self.assertIn("MEET_ROOT='/m s' ", left("a", MEET_ROOT="/m s")[1])
         self.assertEqual(left("b"), (0, ""))  # replaced, or never attached
         self.assertEqual(left("a", OTTO_SESSION="token"), (0, ""))  # `otto` asks when that one quits
+        self.assertEqual(left("a", OTTO_RESUMED=str(folder)), (0, ""))  # and here
+        self.assertEqual(left("a", OTTO_RESUMED=str(self.dir))[0], 2)  # but not about a meeting it attached to since
         (folder / "meetcap.pid").unlink()
         self.assertEqual(left("a"), (0, ""))
 
@@ -481,6 +483,19 @@ exit 0
             module.run_claude(self.dir, {"userName": "Dan", "codeDirs": []}, {"purpose": "p", "model": "m"})
         self.assertIn("another session has this meeting", out.getvalue())
         self.assertTrue(module.capture_running(self.dir))
+
+    def test_resume_tells_an_attached_session_which_meeting_it_asks_about(self):
+        module = self.ending(writes_on_call=1)
+        claude = Path(self.tmp.name) / "bin/claude"
+        claude.write_text(f'#!/bin/sh\necho "$OTTO_RESUMED|$MEET_DIR|$OTTO_SESSION" > "{self.dir}/env"\n')
+        module.ask_to_end = lambda: False
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        meeting = {"purpose": "p", "model": "m", "session": {"id": "abc", "cwd": self.tmp.name}}
+        env = {"PATH": f"{claude.parent}:{os.environ['PATH']}", "MEET_DIR": "x", "OTTO_SESSION": "x"}
+        module.HERE = claude.parent  # `otto` puts its own folder first on PATH
+        with contextlib.redirect_stdout(io.StringIO()), unittest.mock.patch.dict(os.environ, env):
+            module.run_claude(self.dir, {"userName": "Dan", "codeDirs": []}, meeting, resume=True)
+        self.assertEqual((self.dir / "env").read_text(), f"{self.dir}||\n")
 
     def test_skill_install(self):
         module = self.attaching()
