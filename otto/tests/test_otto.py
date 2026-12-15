@@ -426,6 +426,31 @@ exit 0
         with self.assertRaisesRegex(SystemExit, "type /otto"):
             self.attach(module, "")
 
+    def test_leaving_an_attached_session_says_it_still_records(self):
+        module = self.attaching()
+        folder = self.attach(module, "a", "retention")[0]
+
+        def left(session, **env):
+            module.sys.stdin = io.StringIO(json.dumps({"session_id": session, "reason": "prompt_input_exit"}))
+            with unittest.mock.patch.dict(os.environ, {"OTTO_SESSION": "", "MEET_ROOT": "", **env}), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                try:
+                    module.cmd_left(None)
+                except SystemExit as stopped:
+                    return stopped.code, err.getvalue()
+            return 0, err.getvalue()
+
+        self.addCleanup(setattr, module.sys, "stdin", module.sys.stdin)
+        code, said = left("a")
+        self.assertEqual(code, 2)  # the code whose stderr Claude Code shows
+        self.assertIn('still recording "retention"', said)
+        self.assertNotIn("MEET_ROOT", said)
+        self.assertIn("MEET_ROOT='/m s' ", left("a", MEET_ROOT="/m s")[1])
+        self.assertEqual(left("b"), (0, ""))  # replaced, or never attached
+        self.assertEqual(left("a", OTTO_SESSION="token"), (0, ""))  # `otto` asks when that one quits
+        (folder / "meetcap.pid").unlink()
+        self.assertEqual(left("a"), (0, ""))
+
     def test_attached_session_is_reopened_as_itself(self):
         module = self.load()
         config = {"userName": "Ana", "codeDirs": []}
@@ -481,11 +506,22 @@ exit 0
         after = json.loads(settings.read_text())
         self.assertEqual(after["permissions"]["allow"][0], "Bash(ls)")
         self.assertIn(f"Edit(/{module.ROOT}/*/notes.md)", after["permissions"]["allow"])
+        hook = after.pop("hooks")["SessionEnd"][0]["hooks"][0]["command"]
         self.assertEqual({**after, "permissions": before["permissions"]}, before)
-        self.assertNotIn("Without these rules", install("y"))  # nothing left to add
+        self.assertNotIn("SessionEnd", install("y"))  # nothing left to add
+        self.assertEqual(len(json.loads(settings.read_text())["hooks"]["SessionEnd"]), 1)
+        # It reaches this otto through the link, and is silent for a session without a meeting or without the skill.
+        self.assertIn(str(link / "otto"), hook)
+        env = dict(os.environ, MEET_ROOT=str(module.ROOT), OTTO_SESSION="")
+        for step in ("installed", "deleted"):
+            ran = subprocess.run(["sh", "-c", hook], input='{"session_id": "x"}', env=env, capture_output=True, text=True)
+            self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, "", ""), step)
+            if step == "installed":
+                link.unlink()
+        install("y")
 
         settings.write_text("{ broken")
-        with self.assertRaisesRegex(SystemExit, "no rules were added"):
+        with self.assertRaisesRegex(SystemExit, "nothing was added"):
             install("y")
         self.assertEqual(settings.read_text(), "{ broken")
         link.unlink()

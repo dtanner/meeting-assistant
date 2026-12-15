@@ -83,11 +83,11 @@ Claude answers asks, keeps `notes.md`, and asks for approval before anything out
 otto skill install
 ```
 
-This links the skill into `~/.claude/skills` and offers to add permission rules to `~/.claude/settings.json`, so the session doesn't stop at a prompt during a meeting. To remove it, delete `~/.claude/skills/otto` and those rules.
+This links the skill into `~/.claude/skills` and offers to add two things to `~/.claude/settings.json`: permission rules, so the session doesn't stop at a prompt during a meeting, and a `SessionEnd` hook, which tells you if you close the session while its meeting is still recording. Claude Code labels that message "failed"; nothing went wrong. To remove it all, delete `~/.claude/skills/otto`, the rules and the hook.
 
 - `/otto` or `/otto purpose` starts recording, or joins the meeting already being recorded. The meeting files go to `~/Meetings` as usual, and the session stays in its own directory
 - One session at a time answers and writes the notes and summary: the last one attached. The one before can still answer questions about the transcript when you type them, and quitting it doesn't affect the meeting
-- If you quit the attached session, recording goes on. `otto resume` reopens that session, `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
+- If you quit the attached session, recording goes on. `otto resume` reopens that session and listens again at once (after `claude --resume` it listens only once you type something), `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
 - After the summary the session goes on as before
 
 The session keeps its own permissions and hooks, unlike one opened by `otto start`. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
