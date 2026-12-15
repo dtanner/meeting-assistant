@@ -68,7 +68,7 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 - To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
 - Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
 - If you may have forgotten a meeting, a notification offers **End meeting** and **Keep recording**: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour. Ignoring it keeps recording; a meeting never ends by itself. If you had quit Claude, run `otto finish` after **End meeting** to get the summary
-- `otto stop`, from another terminal, also ends the recording and waits for `summary.md`. Leave the Claude session open until then
+- `otto stop`, from another terminal, also ends the recording and waits for `summary.md`. If no Claude session is listening any more, it has one write the summary
 - `otto resume` reopens Claude if you closed it while recording
 - `otto status` says whether a meeting is being recorded
 - `otto version` prints the version, and the folder if it is running from a checkout
@@ -88,6 +88,7 @@ This links the skill into `~/.claude/skills` and offers to add two things to `~/
 - `/otto` or `/otto purpose` starts recording, or joins the meeting already being recorded. The meeting files go to `~/Meetings` as usual, and the session stays in its own directory
 - One session at a time answers and writes the notes and summary: the last one attached. The one before can still answer questions about the transcript when you type them, and quitting it doesn't affect the meeting
 - If you quit the attached session, recording goes on. `otto resume` reopens that session and listens again at once (after `claude --resume` it listens only once you type something), `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
+- After `/clear` in the attached session, type `/otto` again
 - After the summary the session goes on as before
 
 The session keeps its own permissions and hooks, unlike one opened by `otto start`. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
@@ -171,7 +172,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **No reminders.** Turn on Otto in System Settings > Notifications; choose the persistent style there to keep them on screen. A Focus, or sharing your screen, can hide them
-- **`otto stop` finds no summary.** The Claude session was closed or is waiting at a prompt. The transcript is still there: run `claude` in the meeting folder and ask for the summary
+- **`otto stop` finds no summary.** The Claude session is waiting at a prompt, or took too long. The transcript is still there: run `claude` in the meeting folder and ask for the summary
 
 `meetcap` in this file means the recording program inside the app: `"/Applications/Otto.app/Contents/MacOS/meetcap"`, or `"meetcap/dist/Otto.app/Contents/MacOS/meetcap"` when built from source.
 
