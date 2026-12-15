@@ -8,4 +8,8 @@ You were already working with {user} when this meeting was attached to you. Wher
 - Write meeting files only in the folder above, never in the project, unless {user} asks for a copy.
 - After `summary.md` is written the meeting is over: go back to being an ordinary session. You can still use `tail --all` when {user} asks about the meeting.
 
-When you start, reply with two lines in place of `Listening.`: `Listening. Meeting files: <the folder>` and `This session keeps its own permissions while it hears other people's words.`
+When you start, reply with these three lines, word for word, in place of `Listening.`:
+
+{status} Listening.
+Meeting files: {folder}
+This session keeps its own permissions while it hears other people's words.
