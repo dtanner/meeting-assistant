@@ -4,6 +4,7 @@ import io
 import json
 import os
 import plistlib
+import shlex
 import shutil
 import signal
 import subprocess
@@ -99,6 +100,60 @@ class MeetTest(unittest.TestCase):
         p.kill()
         lines = p.communicate()[0].splitlines()
         self.assertEqual([json.loads(l)["type"] for l in lines], ["error"])
+
+    def as_session(self, name):
+        """An `otto start` session holds a token; any other has only Claude Code's session ID."""
+        return dict(self.env, OTTO_SESSION=name)
+
+    def start_watch(self, env):
+        p = subprocess.Popen([str(OTTO), "watch"], env=env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def test_takeover_ends_the_other_watch(self):
+        asks = self.dir / "asks.txt"
+        asks.write_text('{"type":"ask","text":"one"}\n')
+        (self.dir / ".responder").write_text("a")
+        first = self.start_watch(self.as_session("a"))
+        self.assertIn("one", first.stdout.readline())
+        (self.dir / ".responder").write_text("b")
+        second = self.start_watch(self.as_session("b"))
+        self.assertEqual(json.loads(first.stdout.readline())["type"], "replaced")
+        self.assertEqual(first.wait(5), 0)
+        with open(asks, "a") as f:
+            f.write('{"type":"ask","text":"two"}\n')
+        self.assertIn("two", second.stdout.readline())  # and not "one" again
+        # A replaced session that starts its monitor again doesn't take the meeting back.
+        again = self.start_watch(self.as_session("a"))
+        self.assertEqual(json.loads(again.communicate(timeout=5)[0])["type"], "replaced")
+        self.assertIsNone(second.poll())
+
+    def test_watch_after_clear_keeps_the_meeting(self):
+        (self.dir / "asks.txt").write_text('{"type":"stop"}\n')
+        (self.dir / ".responder").write_text("token")
+        env = dict(self.as_session("token"), CLAUDE_CODE_SESSION_ID="new-after-clear")
+        self.assertEqual(json.loads(self.start_watch(env).communicate(timeout=5)[0])["type"], "stop")
+
+    def test_second_watch_in_one_session_repeats_nothing(self):
+        (self.dir / "asks.txt").write_text('{"type":"ask","text":"one"}\n')
+        (self.dir / ".responder").write_text("a")
+        first = self.start_watch(self.as_session("a"))
+        self.assertIn("one", first.stdout.readline())
+        second = self.start_watch(self.as_session("a"))
+        self.assertEqual(json.loads(second.communicate(timeout=10)[0])["type"], "duplicate")
+        self.assertIsNone(first.poll())
+
+    def test_only_the_responder_moves_the_notes_mark(self):
+        self.write("[12:00:01] Dan: a\n")
+        (self.dir / ".responder").write_text("b")
+        self.env = self.as_session("a")
+        out = subprocess.run([str(OTTO), "tail", "--new"], env=self.env, capture_output=True, text=True)
+        self.assertIn("another session", out.stderr)
+        self.assertEqual(self.otto("tail", "--all"), ["[12:00:01] Dan: a"])
+        self.env = self.as_session("b")
+        self.assertEqual(self.otto("tail", "--new"), ["[12:00:01] Dan: a"])
 
     def load(self, path=OTTO):
         # `otto` has no .py suffix, so a plain import can't find it.
@@ -313,6 +368,130 @@ exit 0
         out, calls = self.finish(module)
         self.assertEqual(calls, [])
         self.assertFalse(module.capture_running(self.dir))
+
+    def attaching(self):
+        """The module with a fake app, whose capture is this process, and an empty meetings folder."""
+        module = self.load()
+        base = Path(self.tmp.name).resolve()
+        module.ROOT = base / "Meetings"
+        module.MEETCAP = OTTO
+        module.APP_SCRIPT = base / "capture"
+        module.APP_SCRIPT.write_text(f'#!/bin/sh\necho x >> "{base}/starts"\necho {os.getpid()} > "$2/meetcap.pid"\n')
+        module.APP_SCRIPT.chmod(0o755)
+        module.load_config = lambda: {"userName": "Ana", "codeDirs": [], "folders": [], "retentionDays": 7, "defaultModel": "m"}
+        return module
+
+    def attach(self, module, session, purpose=None, **env):
+        env = {"CLAUDE_CODE_SESSION_ID": session, "OTTO_SESSION": "", "MEET_DIR": "", **env}
+        args = types.SimpleNamespace(purpose=purpose, model=None, cwd=f"/work/{session}", meetcap_args=[])
+        with unittest.mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as out:
+            module.cmd_attach(args)
+            return module.current(), out.getvalue()
+
+    def test_attach_starts_then_takes_over(self):
+        module = self.attaching()
+        folder, out = self.attach(module, "a", "retention {code}")
+        self.assertIn("Purpose: retention {code}\n", out)
+        self.assertIn(f"`{folder}/summary.md`", out)
+        self.assertIn("## This session", out)
+        self.assertNotIn("{folder}", out)
+        self.assertNotIn("{user}", out)
+        self.assertEqual(self.attach(module, "b", "ignored")[0], folder)
+        self.assertEqual((module.ROOT.parent / "starts").read_text(), "x\n")
+        meeting = json.loads((folder / "meeting.json").read_text())
+        self.assertEqual(meeting["purpose"], "retention {code}")
+        self.assertEqual(meeting["session"], {"id": "b", "cwd": "/work/b"})
+        self.assertEqual([module.replaced(folder, s) for s in ("a", "b")], [True, False])
+
+    def test_a_session_keeps_its_meeting_after_the_next_one_starts(self):
+        module = self.attaching()
+        first = self.attach(module, "a", "one")[0]
+        (first / "meetcap.pid").unlink()
+        second = self.attach(module, "b", "two")[0]
+        self.assertNotEqual(first, second)
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "a", "OTTO_SESSION": "", "MEET_DIR": ""}):
+            self.assertEqual(module.current(), first)
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "", "OTTO_SESSION": "", "MEET_DIR": ""}):
+            self.assertEqual(module.current(), second)
+
+    def test_a_meeting_session_attaches_only_to_its_own_meeting(self):
+        module = self.attaching()
+        folder = self.attach(module, "a", "one")[0]
+        out = self.attach(module, "x", OTTO_SESSION="token", MEET_DIR=str(folder))[1]
+        self.assertNotIn("## This session", out)
+        self.assertFalse(module.replaced(folder, "token"))
+        self.assertNotIn("session", json.loads((folder / "meeting.json").read_text()))
+        with self.assertRaisesRegex(SystemExit, "belongs to the meeting"):
+            self.attach(module, "x", OTTO_SESSION="token", MEET_DIR=str(self.dir))
+        with self.assertRaisesRegex(SystemExit, "type /otto"):
+            self.attach(module, "")
+
+    def test_attached_session_is_reopened_as_itself(self):
+        module = self.load()
+        config = {"userName": "Ana", "codeDirs": []}
+        meeting = {"purpose": "p", "model": "m", "session": {"id": "abc", "cwd": "/work"}}
+        self.assertEqual(module.claude_command(self.dir, config, meeting, "Go.", resume=True),
+                         ["claude", "--resume", "abc", "--", "Go."])
+        once = module.claude_command(self.dir, config, meeting, "Go.", resume=True, once=True)
+        self.assertEqual(once[:3], ["claude", "--permission-mode", "manual"])
+        self.assertIn("abc", once)
+        self.assertNotIn("--model", once)
+        allow = json.loads(once[once.index("--settings") + 1])["permissions"]["allow"]
+        for otto in ("otto", shlex.quote(str(OTTO))):
+            self.assertIn(f"Bash({otto} tail:*)", allow)
+        self.assertEqual(module.claude_cwd(self.dir, meeting, True), "/work")
+        self.assertEqual(module.claude_cwd(self.dir, meeting, False), self.dir)
+        self.assertIn("--append-system-prompt", module.claude_command(self.dir, config, meeting, once=True))
+
+    def test_quitting_a_replaced_session_leaves_the_meeting(self):
+        module = self.ending(writes_on_call=1)
+        claude = Path(self.tmp.name) / "bin/claude"
+        claude.write_text(f'#!/bin/sh\necho other > "{self.dir}/.responder"\n')
+        module.claude_env = lambda folder, token=None: dict(os.environ, PATH=f"{claude.parent}:{os.environ['PATH']}")
+        module.ask_to_end = lambda: self.fail("asked to end another session's meeting")
+        old = signal.getsignal(signal.SIGHUP)
+        self.addCleanup(signal.signal, signal.SIGHUP, old)
+        with contextlib.redirect_stdout(io.StringIO()) as out, \
+                unittest.mock.patch.dict(os.environ, {"PATH": f"{claude.parent}:{os.environ['PATH']}"}):
+            module.run_claude(self.dir, {"userName": "Dan", "codeDirs": []}, {"purpose": "p", "model": "m"})
+        self.assertIn("another session has this meeting", out.getvalue())
+        self.assertTrue(module.capture_running(self.dir))
+
+    def test_skill_install(self):
+        module = self.attaching()
+        claude = Path(self.tmp.name).resolve() / "claude"
+        claude.mkdir()
+        settings = claude / "settings.json"
+        before = {"theme": "é", "permissions": {"allow": ["Bash(ls)"], "deny": ["Read(x)"]}}
+        settings.write_text(json.dumps(before))
+
+        def install(answer):
+            module.input = lambda _: answer
+            with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(claude)}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                module.cmd_skill(types.SimpleNamespace(action="install"))
+            return out.getvalue()
+
+        install("")
+        self.assertEqual(json.loads(settings.read_text()), before)
+        link = claude / "skills/otto"
+        self.assertTrue((link / "SKILL.md").is_file())
+        self.assertEqual((link / "otto").resolve(), OTTO)
+        install("y")
+        after = json.loads(settings.read_text())
+        self.assertEqual(after["permissions"]["allow"][0], "Bash(ls)")
+        self.assertIn(f"Edit(/{module.ROOT}/*/notes.md)", after["permissions"]["allow"])
+        self.assertEqual({**after, "permissions": before["permissions"]}, before)
+        self.assertNotIn("Without these rules", install("y"))  # nothing left to add
+
+        settings.write_text("{ broken")
+        with self.assertRaisesRegex(SystemExit, "no rules were added"):
+            install("y")
+        self.assertEqual(settings.read_text(), "{ broken")
+        link.unlink()
+        link.mkdir()
+        with self.assertRaisesRegex(SystemExit, "exists already"):
+            install("y")
 
     def test_one_start_at_a_time(self):
         module = self.load()

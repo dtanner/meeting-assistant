@@ -17,11 +17,12 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Periodic notes | Every 10 min, a NOTES tick asks Claude to update `notes.md` (decisions, action items, open questions) |
 | Output | Live answers in the Claude Code terminal. Finished summaries also in the menu bar app (decided 2026-12-14, before that terminal only) |
 | Summary format | `summary.md` and `notes.md` stay Markdown; the menu bar app turns them into HTML only to show them. Every meeting gets the same look, old ones included, and the files paste into Slack or Jira and go back to Claude as they are (decided 2026-12-14) |
-| Repo context | A meeting is about the folder given with `--folder`, else the git repo `meet start` runs in. Claude gets it with `--add-dir`, which loads its `CLAUDE.md`, skills and agents. Claude's working folder stays the meeting folder, so that folder's permissions and hooks don't apply to a session that reads other people's words (decided 2026-12-14) |
+| Repo context | A meeting is about the folder given with `--folder`, else the git repo `meet start` runs in. Claude gets it with `--add-dir`, which loads its `CLAUDE.md`, skills and agents. Claude's working folder stays the meeting folder, so that folder's permissions and hooks don't apply to a session that reads other people's words (decided 2026-12-14). A session attached with `/otto` is the exception, see Attaching a session |
 | Starting from the menu | Start Meeting in the menu bar app offers No Folder, the saved `folders` of the config file, and Choose Folder…, which can also save one. It is always called a folder, never a project. It runs `meet open`, which opens a terminal with `meet start`. The terminal is a command in the config file, not one the code knows; Terminal is the default and the fallback (decided 2026-12-14) |
 | Packaging | `meetcap` ships as a background app bundle (`Otto.app`, no Dock icon; named `meetcap.app` until 2026-12-13 and `Meeting Assistant.app` until 2026-12-15, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `otto start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `otto` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
 | Distribution | Public repo `dtanner/otto`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `otto` ships inside the app (decided 2026-12-11) |
-| Launch | `otto start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `otto stop --no-wait`; or quit Claude, and `otto` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `otto stop` from another terminal still works |
+| Launch | `otto start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `otto stop --no-wait`; or quit Claude, and `otto` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `otto stop` from another terminal still works. `/otto` is the other way in, see Attaching a session |
+| Attaching a session | A meeting is a recording plus its folder; Claude sessions attach to it. `/otto [purpose]` in any Claude Code session starts recording if needed and attaches that session, which keeps its own directory, context, permissions and hooks (an exception to Repo context: the user opts in by typing it). One session at a time is the responder: it answers asks and writes the notes and summary, and the last to attach wins. Quitting a session attached with `/otto` keeps recording (decided 2026-12-15, issue #5) |
 | Model | Default Sonnet 5.5 (`claude-sonnet-5-5`). For hard questions the session hands off to an Opus 5.5 subagent (Agent tool, `model: opus`). `--model` overrides the default |
 | Claude permissions | Read code/docs, web search, write files in the meeting folder, external actions (Slack/Jira via MCP) with per-action approval |
 | Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`; the folder is `meetingsDir` in the config file, default `~/Meetings`, read by `otto` and the menu bar app, with `MEET_ROOT` as an override for tests (decided 2026-12-14, issue #4). Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
@@ -235,6 +236,27 @@ Phase 6c notes (2026-12-14):
 - [ ] Montty opens a tab for a caller outside its panes (tednaleid/montty pull request 14, opened 2026-12-14)
 - [ ] A real meeting started from the menu
 - **Done when:** menu → Start Meeting → a saved folder gives a recording meeting in the chosen terminal
+
+### Phase 6e: Attach an existing Claude session (issue #5)
+
+How it works: `.responder` in the meeting folder names the session that answers. `otto start` and `otto resume` give their session a token in `OTTO_SESSION`, which survives `/clear`; any other session is known by `CLAUDE_CODE_SESSION_ID`. Without a `.responder` (a meeting started by an older version) any session may watch, as before.
+
+- [x] Responder tracking: `otto watch` holds a lock, so events arrive once, and ends with a `replaced` event when another session attaches. A restarted watch, also after `/clear`, keeps its meeting. `tail --new` refuses in a replaced session. Quitting a replaced `otto start` session, or closing its window, leaves the meeting alone
+- [x] `otto attach [purpose]`: starts capture if nothing is recording, makes the calling session the responder, prints the instructions. A session finds the meeting it attached to even after another one has started
+- [x] One `prompt.md` with full paths for both ways in; `attached.md` adds what differs for an attached session
+- [x] `otto resume` and `otto finish` reopen the attached session from its own directory, with a fresh session as the fallback for the summary
+- [x] The `/otto` skill, shipped in `Otto.app`; `otto skill install` links it into `~/.claude/skills` and asks before adding allow rules
+- [x] README
+- [ ] A real meeting with `otto start`, since its prompt changed
+- [ ] A real meeting with `/otto`, with a takeover and a quit in the middle
+- **Done when:** `/otto` in a working session answers "Hey Otto" with that session's context, and `otto start` works as before
+
+Phase 6e results (2026-12-15), with a fake recorder, made-up transcript lines and real Claude sessions (Claude Code 2.1.347, Sonnet 5.5):
+- `/otto` answered from what the session knew before the meeting, wrote notes, and was replaced by a second session without losing or repeating an event. The replaced session still answered a typed question about the transcript
+- Quitting the attached session kept recording; `otto finish` reopened that session and it wrote the summary
+- `otto start` in a terminal: monitor, ask, quitting Claude, Enter at the question, and the summary all worked with the reworded prompt
+- Monitor commands get `CLAUDE_CODE_SESSION_ID`, which Claude Code documents only for Bash
+- A skill's `allowed-tools` end at the user's next message, so `otto skill install` offers rules for the settings file
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
