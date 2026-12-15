@@ -20,6 +20,8 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/otto
 ```
 
+If Homebrew refuses to load the cask from an untrusted tap, trust it first with `brew trust dtanner/tap`, then install again.
+
 This installs `Otto.app` and the `otto` command. To upgrade later: `brew update && brew upgrade --cask otto`.
 
 Otto was called Meeting Assistant, with a `meet` command, until version 0.6.0. `brew upgrade` moves an install to the new name; the command is `otto` from then on. The first run moves `~/.config/meeting-assistant` to `~/.config/otto`. Permissions carry over, because the app keeps its bundle ID. If **Start at Login** was on, check it is still on in the menu.
