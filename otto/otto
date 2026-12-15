@@ -714,6 +714,22 @@ def otto_command():
     return "otto" if found and Path(found).resolve() == here else shlex.quote(str(here))
 
 
+def cmd_left(args):
+    """The SessionEnd hook of `otto skill install`. Nothing can ask at that point, so it says that the mic is still on."""
+    session = json.load(sys.stdin).get("session_id")
+    folder = last_started()
+    if os.environ.get("OTTO_SESSION") or not folder or not capture_running(folder) or replaced(folder, session):
+        return
+    purpose = json.loads((folder / "meeting.json").read_text())["purpose"]
+    otto = otto_command()
+    if os.environ.get("MEET_ROOT"):
+        otto = f"MEET_ROOT={shlex.quote(os.environ['MEET_ROOT'])} {otto}"
+    print(f"\notto: still recording \"{purpose}\"\n"
+          f"  {otto} resume   reopens this session and keeps listening\n"
+          f"  {otto} finish   ends the meeting and writes the summary", file=sys.stderr)
+    sys.exit(2)  # Claude Code shows a hook's stderr to the user only with this code
+
+
 # --- the /otto skill
 
 def cmd_skill(args):
@@ -729,34 +745,46 @@ def cmd_skill(args):
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(skill)
     print(f"installed /otto: {link} -> {skill}")
-    allow_rules((claude / "settings.json").resolve())
+    offer_settings((claude / "settings.json").resolve(), link)
 
 
-def allow_rules(path):
-    """Offers the rules that keep an attached session from stopping at a permission prompt during a meeting."""
+def offer_settings(path, link):
+    """Offers what an attached session needs in Claude's settings: rules that keep it from stopping at a permission
+    prompt during a meeting, and a hook that says the mic is still on when it is closed."""
+    # Through the link, so it follows the installed copy of Otto and does nothing once the skill is deleted.
+    run = shlex.quote(str(link / "otto"))
+    hook = f"[ ! -x {run} ] || {run} left"
     try:
         settings = json.loads(path.read_text()) if path.exists() else {}
         allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+        endings = settings.setdefault("hooks", {}).setdefault("SessionEnd", [])
+        if not isinstance(allow, list) or not isinstance(endings, list):
+            raise TypeError("permissions.allow or hooks.SessionEnd is not a list")
         # Claude reads a file before it edits it, and the meetings are outside the session's own directory.
         rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)"]
         missing = [r for r in rules if r not in allow]
-        if not isinstance(allow, list):
-            raise TypeError("permissions.allow is not a list")
+        hooked = any(h.get("command") == hook for group in endings for h in group.get("hooks", []))
     except (ValueError, AttributeError, TypeError) as error:
-        die(f"the skill is installed, but {path} can't be read, so no rules were added: {error}")
-    if not missing:
+        die(f"the skill is installed, but {path} can't be read, so nothing was added to it: {error}")
+    if not missing and hooked:
         return
-    print("\nWithout these rules, a session in manual mode may stop at a permission prompt during a meeting.\n"
-          "They apply to all your Claude Code sessions:\n")
-    print("\n".join(f"  {r}" for r in missing))
+    print("\nThese settings apply to all your Claude Code sessions.")
+    if missing:
+        print("\nAllow rules, without which a session in manual mode may stop at a permission prompt during a meeting:\n")
+        print("\n".join(f"  {r}" for r in missing))
+    if not hooked:
+        print("\nA SessionEnd hook, which says so if you close the session of a meeting that is still recording:\n")
+        print(f"  {hook}")
     try:
-        answer = input(f"\nAdd them to {path}? [y/N] ").strip().lower()
+        answer = input(f"\nAdd this to {path}? [y/N] ").strip().lower()
     except EOFError:
         answer = ""
     if answer not in ("y", "yes"):
-        print("no rules added")
+        print("nothing added")
         return
     allow.extend(missing)
+    if not hooked:
+        endings.append({"hooks": [{"type": "command", "command": hook}]})
     replace_json(path, settings)
     print("added")
 
@@ -853,6 +881,7 @@ def main():
     sub.add_parser("status")
     sub.add_parser("version")
     sub.add_parser("finish", help=argparse.SUPPRESS)
+    sub.add_parser("left", help=argparse.SUPPRESS)
     sub.add_parser("watch")
     p = sub.add_parser("tail")
     g = p.add_mutually_exclusive_group(required=True)

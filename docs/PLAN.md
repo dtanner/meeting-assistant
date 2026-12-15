@@ -245,7 +245,7 @@ How it works: `.responder` in the meeting folder names the session that answers.
 - [x] `otto attach [purpose]`: starts capture if nothing is recording, makes the calling session the responder, prints the instructions. A session finds the meeting it attached to even after another one has started
 - [x] One `prompt.md` with full paths for both ways in; `attached.md` adds what differs for an attached session
 - [x] `otto resume` and `otto finish` reopen the attached session from its own directory, with a fresh session as the fallback for the summary
-- [x] The `/otto` skill, shipped in `Otto.app`; `otto skill install` links it into `~/.claude/skills` and asks before adding allow rules
+- [x] The `/otto` skill, shipped in `Otto.app`; `otto skill install` links it into `~/.claude/skills` and asks before adding allow rules and a `SessionEnd` hook that says when a closed session leaves its meeting recording
 - [x] README
 - [ ] A real meeting with `otto start`, since its prompt changed
 - [ ] A real meeting with `/otto`, with a takeover and a quit in the middle
@@ -257,6 +257,7 @@ Phase 6e results (2026-12-15), with a fake recorder, made-up transcript lines an
 - `otto start` in a terminal: monitor, ask, quitting Claude, Enter at the question, and the summary all worked with the reworded prompt
 - Monitor commands get `CLAUDE_CODE_SESSION_ID`, which Claude Code documents only for Bash
 - A skill's `allowed-tools` end at the user's next message, so `otto skill install` offers rules for the settings file
+- A `SessionEnd` hook in a skill's frontmatter is registered but doesn't run on `/exit`, so that hook goes in the settings file too. It can't ask, and its message shows only with exit code 2, after Claude Code's own "failed"
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
