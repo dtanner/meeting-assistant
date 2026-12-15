@@ -519,6 +519,30 @@ exit 0
         self.assertEqual(out.getvalue().count("otto finish"), 1)
         self.assertFalse((self.dir.parent / "calls").exists())  # a session may be open after all, so no second Claude
 
+    def test_finish_leaves_a_session_that_still_listens_alone(self):
+        module = self.ending(writes_on_call=1)
+        (self.dir / "meeting.json").write_text(json.dumps({"purpose": "p", "model": "m"}))
+        module.load_config = lambda: {"userName": "Dan", "codeDirs": []}
+        watch = self.start_watch(self.env)
+        lock = self.dir / ".watch-lock"
+        while not lock.exists():
+            time.sleep(0.05)
+        time.sleep(0.5)
+        with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "otto stop"):
+                module.cmd_finish(None)
+            self.assertTrue(module.capture_running(self.dir))
+            watch.kill()
+            module.cmd_finish(None)
+        self.assertTrue(module.has_summary(self.dir))
+
+    def test_a_missing_app_is_explained(self):
+        module = self.load()
+        module.MEETCAP = self.dir / "missing"
+        with self.assertRaisesRegex(SystemExit, "no Otto.app"):
+            module.load_config()
+
     def test_a_second_stop_only_waits(self):
         module = self.ending(writes_on_call=1)
         module.UNREAD = 0.2
