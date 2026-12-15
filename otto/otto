@@ -7,6 +7,9 @@
   otto open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
   otto folder add NAME PATH          save a folder you often have meetings about
   otto folder remove NAME            forget it; the folder itself and its meetings stay
+  otto attach ["purpose"]            make the Claude session this runs in the meeting's session, starting a meeting if
+                                     there is none (used by the /otto skill)
+  otto skill install                 add the /otto skill to Claude Code
   otto resume                        reopen Claude for the running meeting
   otto stop [--timeout SECONDS]      stop capture, wait for the summary
   otto stop --no-wait                stop capture; the Claude session writes the summary
@@ -22,16 +25,19 @@ Used by the Claude session:
 """
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import plistlib
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -63,16 +69,27 @@ def root():
 # --- the meeting folder
 
 def current():
-    """The meeting this command is about: the session's own folder, else the last one started."""
+    """The meeting this command is about: the session's own folder, else the one it attached to last, else the last
+    one started."""
     if os.environ.get("MEET_DIR"):
         return Path(os.environ["MEET_DIR"])
-    try:
-        folder = Path((root() / ".current").read_text().strip())
-    except FileNotFoundError:
+    if me := session_id():
+        marks = [(m.stat().st_mtime, m.parent) for m in root().glob(f"*/{attached_mark(me)}")]
+        if marks:
+            return max(marks)[1]
+    folder = last_started()
+    if not folder:
         die("no meeting yet; run: otto start \"purpose\"")
     if not folder.is_dir():
         die(f"the last meeting's folder is gone: {folder}")
     return folder
+
+
+def last_started():
+    try:
+        return Path((root() / ".current").read_text().strip())
+    except FileNotFoundError:
+        return None
 
 
 def capture_running(folder):
@@ -80,6 +97,30 @@ def capture_running(folder):
         os.kill(int((folder / "meetcap.pid").read_text()), 0)
         return True
     except (FileNotFoundError, ValueError, ProcessLookupError):
+        return False
+
+
+# --- the responder: the one session that answers asks and writes the notes and summary
+
+def session_id():
+    """The Claude session this runs in, if any. `otto start` gives its session a token, because Claude Code's own ID
+    changes on /clear."""
+    return os.environ.get("OTTO_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+
+
+def attached_mark(session):
+    return f".attached-{slug(session)}"
+
+
+def claim(folder, session):
+    write_atomic(folder / ".responder", session)
+
+
+def replaced(folder, session):
+    """Whether another session took the meeting over. A meeting started by an older version names no responder."""
+    try:
+        return (folder / ".responder").read_text().strip() != session
+    except FileNotFoundError:
         return False
 
 
@@ -159,6 +200,8 @@ def cmd_tail(args):
     transcript, mark = folder / "transcript.txt", folder / ".notes-offset"
     day = first_day(folder)
     if args.new:
+        if replaced(folder, session_id()):
+            die("another session writes the notes now; use --minutes or --all")
         # The day count needs the lines before the mark too.
         text, end = complete_lines(transcript)
         seen = text.encode()[: read_offset(mark)].decode("utf-8", "replace")
@@ -190,14 +233,47 @@ def cmd_name(args):
 
 # --- events
 
+def emit(kind, text):
+    print(json.dumps({"type": kind, "text": text}), flush=True)
+
+
+def lock_watch(folder, me):
+    """The lock that lets one watch at a time read asks.txt, so a takeover neither loses nor repeats an event. None,
+    after saying why, if this watch shouldn't run."""
+    lock = open(folder / ".watch-lock", "w")
+    end = time.time() + 5  # a replaced watch notices within a second
+    while not replaced(folder, me):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.time() > end:
+                emit("duplicate", "this meeting is already being watched")
+                lock.close()
+                return None
+            time.sleep(0.1)
+    lock.close()
+    emit("replaced", "another session answers now")
+    return None
+
+
 def cmd_watch(args):
     """Prints each event in asks.txt once. The position is saved, so the Monitor that runs this can expire and be
     started again without losing or repeating an ask."""
-    folder = current()
+    folder, me = current(), session_id()
+    if lock := lock_watch(folder, me):
+        with lock:
+            watch(folder, me)
+
+
+def watch(folder, me):
     asks, mark = folder / "asks.txt", folder / ".watch-offset"
     offset = read_offset(mark)
     was_running = capture_running(folder)
     while True:
+        if replaced(folder, me):
+            emit("replaced", "another session answers now")
+            return
         text, end = complete_lines(asks, offset)
         if text:
             print(text, end="", flush=True)
@@ -207,7 +283,7 @@ def cmd_watch(args):
                 return
         running = capture_running(folder)
         if was_running and not running and not (folder / ".stopping").exists():
-            print(json.dumps({"type": "error", "text": "capture stopped unexpectedly; see meetcap.log"}), flush=True)
+            emit("error", "capture stopped unexpectedly; see meetcap.log")
         was_running = running
         time.sleep(0.3)
 
@@ -281,12 +357,17 @@ def edit_folders(edit):
         load_config(path)
         root = json.loads(path.read_text())
     root["folders"] = edit(root.get("folders") or [])
+    replace_json(path, root, check=load_config)
+
+
+def replace_json(path, root, check=lambda draft: None):
+    """Writes a settings file in one step, keeping its mode, once `check` accepts the draft."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, draft = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(root, indent=2, ensure_ascii=False) + "\n")
-        load_config(draft)
+        check(draft)
         os.chmod(draft, path.stat().st_mode & 0o777 if path.exists() else 0o644)
         os.replace(draft, path)
     finally:
@@ -319,23 +400,39 @@ def cmd_folder(args):
     print(f"saved {name}" if args.action == "add" else f"removed {args.name}")
 
 
-def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=False):
-    # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
-    allow = [
-        "Bash(otto tail:*)", "Bash(otto name:*)", "Bash(otto watch)", "Monitor(otto watch)",
-        "Bash(otto stop --no-wait)", "WebSearch", "Agent",
-        f"Edit(/{folder}/notes.md)", f"Edit(/{folder}/summary.md)",
+def session_rules(otto, meetings):
+    """What a meeting's session may do without asking. `meetings` is its folder, or a pattern for all of them."""
+    return [
+        f"Bash({otto} tail:*)", f"Bash({otto} name:*)", f"Bash({otto} watch)", f"Monitor({otto} watch)",
+        f"Bash({otto} stop --no-wait)", f"Edit(/{meetings}/notes.md)", f"Edit(/{meetings}/summary.md)",
     ]
+
+
+def instructions(folder, config, meeting, otto="otto"):
     code = meeting.get("codeDir")
     about = f"This meeting is about the code in `{code}`. Questions about code mean that unless they say otherwise." if code else ""
-    text = (HERE / "prompt.md").read_text().replace("{user}", config["userName"]).replace("{code}", about)
-    command = [
-        "claude", "--model", meeting["model"], "--permission-mode", "manual", "--name", folder.name,
-        "--settings", json.dumps({"permissions": {"allow": allow}}),
-        "--append-system-prompt", text.replace("{purpose}", meeting["purpose"]),
-    ]
+    text = (HERE / "prompt.md").read_text().replace("`otto ", f"`{otto} ")
+    values = {"user": config["userName"], "code": about, "folder": str(folder), "purpose": meeting["purpose"]}
+    return re.sub(r"\{(user|code|folder|purpose)\}", lambda m: values[m[1]], text)
+
+
+def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=False):
+    session = meeting.get("session") if resume else None
+    if session and not once:
+        # It already has its instructions, and it keeps its own model and permissions.
+        return ["claude", "--resume", session["id"], "--", prompt]
+    # Everything not listed asks first: web pages, edits outside the folder, other commands, every MCP tool.
+    allow = [*session_rules("otto", folder), "WebSearch", "Agent"]
+    if session:
+        allow += session_rules(shlex.quote(str(HERE / "otto")), folder)  # its instructions may name otto by its path
+    command = ["claude", "--permission-mode", "manual", "--settings", json.dumps({"permissions": {"allow": allow}})]
+    if session:
+        return [*command, "--add-dir", str(folder), "--resume", session["id"], "--print", "--", prompt]
+    command += ["--model", meeting["model"], "--name", folder.name,
+                "--append-system-prompt", instructions(folder, config, meeting)]
     # Claude keeps running in the meeting folder. An added folder brings its skills and CLAUDE.md (see claude_env), but
     # not its permissions or hooks, so it can't loosen the list above.
+    code = meeting.get("codeDir")
     dirs = ([code] if code else []) + [str(Path(d).expanduser()) for d in config["codeDirs"]]
     dirs = [d for d in dirs if Path(d).is_dir()]
     if dirs:
@@ -347,16 +444,36 @@ def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=
     return command + ["--", prompt]
 
 
-def claude_env(folder):
-    return dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}",
-                CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD="1")
+def claude_cwd(folder, meeting, resume):
+    """Claude Code finds a session only from the directory it was started in."""
+    return meeting["session"]["cwd"] if resume and meeting.get("session") else folder
+
+
+def claude_env(folder, token=None):
+    env = dict(os.environ, MEET_DIR=str(folder), PATH=f"{HERE}:{os.environ['PATH']}",
+               CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD="1")
+    if token:
+        env["OTTO_SESSION"] = token
+    return env
 
 
 def run_claude(folder, config, meeting, resume=False):
     prompt = "Start the monitor again." if resume else "Start."
     command = claude_command(folder, config, meeting, prompt, resume)
+    cwd = claude_cwd(folder, meeting, resume)
+    if resume and meeting.get("session"):
+        # An attached session stays itself: its own ID, and free to attach to other meetings later.
+        me, env = meeting["session"]["id"], dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
+        for name in ("MEET_DIR", "OTTO_SESSION"):
+            env.pop(name, None)
+    else:
+        me = str(uuid.uuid4())
+        env = claude_env(folder, me)
+    claim(folder, me)
 
     def hang_up(*_):
+        if replaced(folder, me):
+            os._exit(129)
         # The terminal window was closed. `finish` gets its own session, so it outlives this one.
         null = subprocess.DEVNULL
         subprocess.Popen([sys.executable, str(HERE / "otto"), "finish"], env=claude_env(folder), stdin=null, stdout=null,
@@ -365,11 +482,14 @@ def run_claude(folder, config, meeting, resume=False):
 
     signal.signal(signal.SIGHUP, hang_up)
     try:
-        subprocess.run(command, cwd=folder, env=claude_env(folder))
+        subprocess.run(command, cwd=cwd, env=env)
     except FileNotFoundError:
         print("otto: claude is not installed or not on PATH", file=sys.stderr)
         if capture_running(folder):
             print("otto: still recording; `otto stop --no-wait` ends it.")
+        return
+    if replaced(folder, me):
+        print("otto: another session has this meeting now, so it goes on.")
         return
     if capture_running(folder) and not ask_to_end():
         print("otto: still recording. `otto resume` reopens Claude; `otto stop` ends the meeting.")
@@ -410,13 +530,13 @@ def finish(folder, config, meeting):
         return
     print("writing the summary...", flush=True)
     prompt = ("The meeting is over and nobody is here to answer. Don't start the monitor. Do now what the `stop` event asks "
-              "for: run `otto tail --all` and write summary.md.")
+              f"for: run `otto tail --all` and write {folder}/summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
         command = claude_command(folder, config, meeting, prompt, resume, once=True)
         try:
-            subprocess.run(command, cwd=folder, env=claude_env(folder), stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, timeout=300)
+            subprocess.run(command, cwd=claude_cwd(folder, meeting, resume), env=claude_env(folder),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=300)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             print(f"otto: {error}", file=sys.stderr)
             break
@@ -494,10 +614,9 @@ def check_can_start():
         die(f"no Otto.app; run {CAP}/scripts/build-app.sh")
     if pid := starting_pid():
         already_starting(pid)
-    if (root() / ".current").exists():
-        last = Path((root() / ".current").read_text().strip())
-        if capture_running(last):
-            die(f"already recording in {last}; run: otto stop")
+    last = last_started()
+    if last and capture_running(last):
+        die(f"already recording in {last}; run: otto stop")
 
 
 def cmd_open(args):
@@ -538,6 +657,12 @@ def cmd_start(args):
     config = load_config()
     path, name = chosen_folder(args, config)
     code = str(path) if path else repo_here()
+    folder, meeting = begin(args, config, code, name)
+    run_claude(folder, config, meeting)
+
+
+def begin(args, config, code, name=None):
+    """Creates the meeting folder and starts capture."""
     purpose = args.purpose or name or (Path(code).name if code else "Meeting")
     claim_start()
     try:
@@ -550,7 +675,90 @@ def cmd_start(args):
         write_atomic(root() / ".current", f"{folder}\n")
     finally:
         release_start()
-    run_claude(folder, config, meeting)
+    return folder, meeting
+
+
+def cmd_attach(args):
+    me = session_id()
+    if not me:
+        die("this joins a Claude Code session to a meeting; type /otto in one, or run: otto start")
+    folder = last_started()
+    recording = bool(folder) and capture_running(folder)
+    own = os.environ.get("MEET_DIR")
+    if own and not (recording and Path(own) == folder):
+        die(f"this session belongs to the meeting in {own}; type /otto in another session, or run: otto start")
+    config = load_config()
+    if recording:
+        meeting = json.loads((folder / "meeting.json").read_text())
+    else:
+        check_can_start()
+        folder, meeting = begin(args, config, repo_here())
+    if own:
+        meeting.pop("session", None)  # taken back: `finish` reopens this session, not the one that had it
+    else:
+        meeting["session"] = {"id": me, "cwd": args.cwd or os.getcwd()}
+        (folder / attached_mark(me)).touch()
+    write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
+    claim(folder, me)
+    otto = otto_command()
+    print(f"recording: {folder}\n")
+    print(instructions(folder, config, dict(meeting, codeDir=None), otto))
+    if not own:
+        print((HERE / "attached.md").read_text().replace("{user}", config["userName"]))
+
+
+def otto_command():
+    """How a session that `otto` didn't start runs this copy of it."""
+    found = shutil.which("otto")
+    here = HERE / "otto"
+    return "otto" if found and Path(found).resolve() == here else shlex.quote(str(here))
+
+
+# --- the /otto skill
+
+def cmd_skill(args):
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    link, skill = claude / "skills/otto", HERE / "skill"
+    if link.is_symlink():
+        # Only a link this command made: to the skill of another copy of Otto, which may be gone.
+        if Path(os.readlink(link)).parts[-2:] != ("otto", "skill"):
+            die(f"{link} links to something else; move it away first")
+        link.unlink()
+    elif link.exists():
+        die(f"{link} exists already; move it away first")
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(skill)
+    print(f"installed /otto: {link} -> {skill}")
+    allow_rules((claude / "settings.json").resolve())
+
+
+def allow_rules(path):
+    """Offers the rules that keep an attached session from stopping at a permission prompt during a meeting."""
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+        allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+        # Claude reads a file before it edits it, and the meetings are outside the session's own directory.
+        rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)"]
+        missing = [r for r in rules if r not in allow]
+        if not isinstance(allow, list):
+            raise TypeError("permissions.allow is not a list")
+    except (ValueError, AttributeError, TypeError) as error:
+        die(f"the skill is installed, but {path} can't be read, so no rules were added: {error}")
+    if not missing:
+        return
+    print("\nWithout these rules, a session in manual mode may stop at a permission prompt during a meeting.\n"
+          "They apply to all your Claude Code sessions:\n")
+    print("\n".join(f"  {r}" for r in missing))
+    try:
+        answer = input(f"\nAdd them to {path}? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer not in ("y", "yes"):
+        print("no rules added")
+        return
+    allow.extend(missing)
+    replace_json(path, settings)
+    print("added")
 
 
 def new_meeting(args, config, code, purpose):
@@ -633,6 +841,11 @@ def main():
     p.add_argument("name")
     p.add_argument("path")
     actions.add_parser("remove").add_argument("name")
+    p = sub.add_parser("attach")
+    p.add_argument("purpose", nargs="?")
+    p.add_argument("--cwd", help="the directory the Claude session was started in")
+    p.set_defaults(model=None)
+    sub.add_parser("skill").add_subparsers(dest="action", required=True, metavar="install").add_parser("install")
     sub.add_parser("resume")
     p = sub.add_parser("stop")
     p.add_argument("--timeout", type=float, default=180)

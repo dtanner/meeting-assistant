@@ -75,6 +75,23 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 
 Claude answers asks, keeps `notes.md`, and asks for approval before anything outside the meeting folder. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
 
+### From a Claude session you already have
+
+`/otto` attaches the Claude Code session you are in to a meeting, so it answers with everything it already knows. Install it once:
+
+```
+otto skill install
+```
+
+This links the skill into `~/.claude/skills` and offers to add permission rules to `~/.claude/settings.json`, so the session doesn't stop at a prompt during a meeting. To remove it, delete `~/.claude/skills/otto` and those rules.
+
+- `/otto` or `/otto purpose` starts recording, or joins the meeting already being recorded. The meeting files go to `~/Meetings` as usual, and the session stays in its own directory
+- One session at a time answers and writes the notes and summary: the last one attached. The one before can still answer questions about the transcript when you type them, and quitting it doesn't affect the meeting
+- If you quit the attached session, recording goes on. `otto resume` reopens that session, `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
+- After the summary the session goes on as before
+
+The session keeps its own permissions and hooks, unlike one opened by `otto start`. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
+
 ### From the menu bar
 
 **Start Meeting** in the menu bar opens a terminal and starts a meeting there:
@@ -118,7 +135,7 @@ Opening Otto from Applications starts the menu. If it is already running, that o
 
 `otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `notes.md` and `speakers.json` stay. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
 
-Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
+Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. With `/otto` they are part of the session you attached. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
 
 ## Settings
 
@@ -206,7 +223,7 @@ otto/otto start "trying a change"
 otto/otto stop        # from another terminal
 ```
 
-Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto` and `otto/prompt.md` are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
+Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skill are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
 - Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. To keep test meetings apart, set `MEET_ROOT` to another absolute path for every `otto/otto` command; it wins over `meetingsDir`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
