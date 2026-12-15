@@ -163,6 +163,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 `meetcap.log` in the meeting folder is the first place to look.
 
+- **"macOS does not let Otto record into a cloud-synced folder".** Dropbox, Google Drive, OneDrive and iCloud Drive folders are protected, and macOS refuses before Otto can ask for access. Set [`meetingsDir`](#settings) to a folder outside them
 - **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
 - **No `Dan:` lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
@@ -222,7 +223,7 @@ just run "trying a change"
 just stop             # from another terminal
 ```
 
-`just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores. If the checkout is in a synced folder such as Dropbox, the transcripts are uploaded. `just clean` removes the build output and `just clean-meetings` those meetings.
+`just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores, or in `/tmp/otto-meetings` if the checkout is in a cloud-synced folder such as Dropbox. `just clean` removes the build output and `just clean-meetings` those meetings.
 
 Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skill are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 

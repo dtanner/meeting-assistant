@@ -1,7 +1,8 @@
 plist := "meetcap/Support/Info.plist"
 app := justfile_directory() / "meetcap/dist/Otto.app"
-# Gitignored. Keeps the meetings of a local build apart from real ones.
-dev_meetings := justfile_directory() / "Meetings"
+# Keeps the meetings of a local build apart from real ones. "Meetings/" is gitignored. macOS doesn't let the app log into
+# a cloud-synced folder, so a checkout in one uses /tmp, by its real path so that Claude's permission rules match.
+dev_meetings := if justfile_directory() =~ "/Library/(CloudStorage|Mobile Documents)/" { "/private/tmp/otto-meetings" } else { justfile_directory() / "Meetings" }
 
 # List the recipes
 default:
@@ -20,7 +21,7 @@ lint:
 build:
     meetcap/scripts/build-app.sh
 
-# Build, then start a meeting with this checkout, kept in "Meetings/" here. Takes the arguments of `otto start`
+# Build, then start a meeting with this checkout, kept apart from real ones. Takes the arguments of `otto start`
 [positional-arguments]
 run *args: not-recording build
     MEET_ROOT="{{dev_meetings}}" otto/otto start "$@"
@@ -34,7 +35,7 @@ clean: not-recording
     rm -rf meetcap/.build meetcap/dist
 
 # Delete the meetings started with `just run`
-[confirm("Delete every meeting in Meetings/, summaries included? [y/N]")]
+[confirm("Delete every meeting started with `just run`, summaries included? [y/N]")]
 clean-meetings: not-recording
     rm -rf "{{dev_meetings}}"
 

@@ -493,6 +493,20 @@ exit 0
         with self.assertRaisesRegex(SystemExit, "exists already"):
             install("y")
 
+    def test_says_why_the_app_did_not_open(self):
+        base = Path(self.tmp.name).resolve()
+        script = base / "Otto.app/Contents/Resources/otto/meetcap-app.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copy(OTTO.parent.parent / "meetcap/scripts/meetcap-app.sh", script)
+        (base / "open").write_text("#!/bin/sh\nexit 1\n")
+        (base / "open").chmod(0o755)
+        env = dict(os.environ, PATH=f"{base}:{os.environ['PATH']}")
+        for folder, says in [("Library/CloudStorage/Dropbox/m", "cloud-synced folder"),
+                             ("Library/Mobile Documents/m", "cloud-synced folder"), ("Documents/m", "could not open")]:
+            out = subprocess.run([str(script), "start", str(base / folder)], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn(says, out.stderr)
+
     def test_one_start_at_a_time(self):
         module = self.load()
         module.ROOT = Path(self.tmp.name) / "Meetings"

@@ -37,8 +37,18 @@ start)
     trap 'stop_launched; print >&2; echo "interrupted; stopped capture" >&2; exit 130' INT TERM HUP
     # open(1) gives the app its own launch, so macOS asks for permission on the app's behalf.
     # Its working directory is /, so every path passed in must be absolute.
-    open -n -g --stdout "$log" --stderr "$log" "$app" --args \
-        listen --out "$dir/transcript.txt" --pid-file "$pidfile" "$@"
+    if ! open -n -g --stdout "$log" --stderr "$log" "$app" --args \
+        listen --out "$dir/transcript.txt" --pid-file "$pidfile" "$@"; then
+        # macOS opens the log before the app runs, so there is nobody it could ask for access, and open(1) says only -10810.
+        if [[ $dir == */Library/CloudStorage/* || $dir == */Library/Mobile\ Documents/* ]]; then
+            echo "macOS does not let Otto record into a cloud-synced folder: $dir" >&2
+            echo "Set meetingsDir in ~/.config/otto/config.json, or MEET_ROOT, to a folder outside it." >&2
+        else
+            echo "macOS could not open $app to record into $dir" >&2
+            echo "If that is a protected folder, such as Documents, try another one. Otherwise open the app from Finder, which may say why." >&2
+        fi
+        exit 1
+    fi
     show() {
         local text=${1#\[setup\] }
         if [[ -t 1 && $shown == downloaded* ]]; then

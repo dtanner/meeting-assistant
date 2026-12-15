@@ -11,6 +11,6 @@ Otto, a local live-meeting assistant (called Meeting Assistant, with a `meet` co
 ## Build, run, test
 
 - `just check` runs tests, lint and a build, the same as CI. Run it before committing.
-- To try a change, run `just run "purpose"`, which builds and starts a meeting with the checkout's copy, kept in `Meetings/` there. Plain `otto` may be the installed Homebrew release, which doesn't have your change. Details are in `README.md` under "Running a local build".
+- To try a change, run `just run "purpose"`, which builds and starts a meeting with the checkout's copy, kept apart from real ones. Plain `otto` may be the installed Homebrew release, which doesn't have your change. Details are in `README.md` under "Running a local build".
 - Don't run `just build` or `just check` while a local build is recording; they replace the running app.
 - `just bump` publishes a public release.
