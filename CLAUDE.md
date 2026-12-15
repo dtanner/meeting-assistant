@@ -13,4 +13,4 @@ Local live-meeting assistant: Swift capture + on-device ASR/diarization (FluidAu
 - `just check` runs tests, lint and a build, the same as CI. Run it before committing.
 - To try a change, run `just build`, then `meet/meet start "purpose"` from the checkout. Plain `meet` may be the installed Homebrew release, which doesn't have your change. Details are in `README.md` under "Running a local build".
 - Don't run `just build` or `just check` while a local build is recording; they replace the running app.
-- `just bump` publishes a public release. Only Dan runs it.
+- `just bump` publishes a public release.
