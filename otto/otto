@@ -691,9 +691,13 @@ def cmd_attach(args):
     config = load_config()
     if recording:
         meeting = json.loads((folder / "meeting.json").read_text())
+        back = (folder / ".responder").exists() and not replaced(folder, me)
+        did = "Back in" if back else "Joined"
+        status = f"{did} \"{meeting['purpose']}\", which was already recording."
     else:
         check_can_start()
         folder, meeting = begin(args, config, repo_here())
+        status = f"Started recording a new meeting, \"{meeting['purpose']}\"."
     if own:
         meeting.pop("session", None)  # taken back: `finish` reopens this session, not the one that had it
     else:
@@ -702,10 +706,11 @@ def cmd_attach(args):
     write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
     claim(folder, me)
     otto = otto_command()
-    print(f"recording: {folder}\n")
+    print(f"{status}\n")
     print(instructions(folder, config, dict(meeting, codeDir=None), otto))
     if not own:
-        print((HERE / "attached.md").read_text().replace("{user}", config["userName"]))
+        values = {"user": config["userName"], "folder": str(folder), "status": status}
+        print(re.sub(r"\{(user|folder|status)\}", lambda m: values[m[1]], (HERE / "attached.md").read_text()))
 
 
 def otto_command():
