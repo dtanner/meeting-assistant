@@ -120,7 +120,7 @@ class MeetTest(unittest.TestCase):
         self.assertIn("one", first.stdout.readline())
         (self.dir / ".responder").write_text("b")
         second = self.start_watch(self.as_session("b"))
-        self.assertEqual(json.loads(first.stdout.readline())["type"], "replaced")
+        self.assertEqual(json.loads(first.stdout.readline()), {"type": "replaced", "text": "session b answers now"})
         self.assertEqual(first.wait(5), 0)
         with open(asks, "a") as f:
             f.write('{"type":"ask","text":"two"}\n')
@@ -402,6 +402,7 @@ exit 0
         self.assertIn("Purpose: retention {code}\n", out)
         self.assertIn(f"`{folder}/summary.md`", out)
         self.assertIn("## This session", out)
+        self.assertIn("`session a answers now`", out)  # how it knows a monitor from before /clear
         self.assertIn('Started recording a new meeting, "retention {code}". Listening.\n', out)
         for name in ("{folder}", "{user}", "{status}"):
             self.assertNotIn(name, out)
@@ -460,8 +461,11 @@ exit 0
         self.assertIn("MEET_ROOT='/m s' ", left("a", MEET_ROOT="/m s")[1])
         self.assertEqual(left("b"), (0, ""))  # replaced, or never attached
         self.assertEqual(left("a", OTTO_SESSION="token"), (0, ""))  # `otto` asks when that one quits
-        self.assertEqual(left("a", OTTO_RESUMED=str(folder)), (0, ""))  # and here
-        self.assertEqual(left("a", OTTO_RESUMED=str(self.dir))[0], 2)  # but not about a meeting it attached to since
+        self.assertEqual(left("a", OTTO_RESUMED=f"a:{folder}"), (0, ""))  # and here
+        self.assertEqual(left("a", OTTO_RESUMED=f"a:{self.dir}")[0], 2)  # but not about a meeting it attached to since
+        self.assertEqual(left("a", OTTO_RESUMED=f"z:{folder}")[0], 2)  # or after /clear and /otto
+        self.assertIn("type /otto", left("a", reason="clear", OTTO_RESUMED=f"a:{folder}")[1])
+        self.assertEqual(left("a", reason="clear", OTTO_SESSION="token"), (0, ""))  # it keeps the meeting
         self.assertIn("type /otto", left("a", reason="clear")[1])
         (folder / "meetcap.pid").unlink()
         self.assertEqual(left("a"), (0, ""))
@@ -506,16 +510,35 @@ exit 0
         self.assertNotIn("--resume", calls[0])
         self.assertTrue(module.has_summary(self.dir))
 
-    def test_stop_writes_the_summary_when_no_session_listens(self):
+    def test_stop_says_how_to_get_a_summary_when_no_session_listens(self):
         module = self.ending(writes_on_call=1)
-        (self.dir / "meeting.json").write_text(json.dumps({"purpose": "p", "model": "m"}))
-        module.load_config = lambda: {"userName": "Dan", "codeDirs": [], "retentionDays": 7}
-        module.ROOT, module.UNREAD = self.dir.parent, 0.2
+        module.UNREAD = 0.2
         with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            module.cmd_stop(types.SimpleNamespace(no_wait=False, timeout=5))
-        self.assertIn("summary.md", out.getvalue())
-        self.assertEqual(len((self.dir.parent / "calls").read_text().splitlines()), 1)
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaisesRegex(SystemExit, "otto finish"):
+            module.cmd_stop(types.SimpleNamespace(no_wait=False, timeout=2))
+        self.assertEqual(out.getvalue().count("otto finish"), 1)
+        self.assertFalse((self.dir.parent / "calls").exists())  # a session may be open after all, so no second Claude
+
+    def test_a_second_stop_only_waits(self):
+        module = self.ending(writes_on_call=1)
+        module.UNREAD = 0.2
+        (self.dir / "asks.txt").write_text('{"ts":"t","type":"stop"}\n')
+        (self.dir / ".watch-offset").write_text(str((self.dir / "asks.txt").stat().st_size))
+        with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+            module.cmd_stop(types.SimpleNamespace(no_wait=False, timeout=1))
+        self.assertNotIn("otto finish", out.getvalue())  # the first one was read, so the summary is on its way
+        self.assertEqual(len((self.dir / "asks.txt").read_text().splitlines()), 1)
+
+    def test_capture_is_not_running_on_a_pid_from_before_a_restart(self):
+        module = self.load()
+        pid = self.dir / "meetcap.pid"
+        pid.write_text(str(os.getpid()))
+        self.assertTrue(module.capture_running(self.dir))
+        os.utime(pid, (1, 1))
+        self.assertFalse(module.capture_running(self.dir))
+        pid.write_text("1")  # another user's process
+        self.assertFalse(module.capture_running(self.dir))
 
     def test_quitting_a_replaced_session_leaves_the_meeting(self):
         module = self.ending(writes_on_call=1)
@@ -542,7 +565,7 @@ exit 0
         module.HERE = claude.parent  # `otto` puts its own folder first on PATH
         with contextlib.redirect_stdout(io.StringIO()), unittest.mock.patch.dict(os.environ, env):
             module.run_claude(self.dir, {"userName": "Dan", "codeDirs": []}, meeting, resume=True)
-        self.assertEqual((self.dir / "env").read_text(), f"{self.dir}||\n")
+        self.assertEqual((self.dir / "env").read_text(), f"abc:{self.dir}||\n")
 
     def test_skill_install(self):
         module = self.attaching()

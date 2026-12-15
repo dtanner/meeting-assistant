@@ -26,6 +26,7 @@ Used by the Claude session:
 import argparse
 import datetime as dt
 import fcntl
+import functools
 import json
 import os
 import plistlib
@@ -94,11 +95,19 @@ def last_started():
         return None
 
 
+@functools.cache
+def boot_time():
+    out = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout
+    found = re.search(r"sec = (\d+)", out)
+    return int(found[1]) if found else 0
+
+
 def capture_running(folder):
+    pid = folder / "meetcap.pid"
     try:
-        os.kill(int((folder / "meetcap.pid").read_text()), 0)
-        return True
-    except (FileNotFoundError, ValueError, ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+        return pid.stat().st_mtime > boot_time()  # after a power loss the pid may be another program's
+    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
         return False
 
 
@@ -247,6 +256,11 @@ def reader_gone():
     return any(event & (select.POLLHUP | select.POLLERR) for _, event in poll.poll(0))
 
 
+def emit_replaced(folder):
+    # Named, because a monitor from before /clear reports to the session that replaced it.
+    emit("replaced", f"session {(folder / '.responder').read_text().strip()} answers now")
+
+
 def lock_watch(folder, me):
     """The lock that lets one watch at a time read asks.txt, so a takeover neither loses nor repeats an event. None,
     after saying why, if this watch shouldn't run."""
@@ -263,7 +277,7 @@ def lock_watch(folder, me):
                 return None
             time.sleep(0.1)
     lock.close()
-    emit("replaced", "another session answers now")
+    emit_replaced(folder)
     return None
 
 
@@ -282,7 +296,7 @@ def watch(folder, me):
     was_running = capture_running(folder)
     while not reader_gone():
         if replaced(folder, me):
-            emit("replaced", "another session answers now")
+            emit_replaced(folder)
             return
         text, end = complete_lines(asks, offset)
         if text:
@@ -478,7 +492,7 @@ def run_claude(folder, config, meeting, resume=False):
         me, env = meeting["session"]["id"], dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
         for name in ("MEET_DIR", "OTTO_SESSION"):
             env.pop(name, None)
-        env["OTTO_RESUMED"] = str(folder)  # `cmd_left` leaves this meeting to the question below
+        env["OTTO_RESUMED"] = f"{me}:{folder}"  # `cmd_left` leaves this meeting to the question below
     else:
         me = str(uuid.uuid4())
         env = claude_env(folder, me)
@@ -505,7 +519,7 @@ def run_claude(folder, config, meeting, resume=False):
         print("otto: another session has this meeting now, so it goes on.")
         return
     if capture_running(folder) and not ask_to_end():
-        print("otto: still recording. `otto resume` reopens Claude; `otto stop` ends the meeting.")
+        print("otto: still recording. `otto resume` reopens Claude; `otto finish` ends the meeting.")
         return
     finish(folder, config, meeting)
 
@@ -723,8 +737,8 @@ def cmd_attach(args):
     print(f"{status}\n")
     print(instructions(folder, config, dict(meeting, codeDir=None), otto))
     if not own:
-        values = {"user": config["userName"], "folder": str(folder), "status": status}
-        print(re.sub(r"\{(user|folder|status)\}", lambda m: values[m[1]], (HERE / "attached.md").read_text()))
+        values = {"user": config["userName"], "folder": str(folder), "status": status, "session": me}
+        print(re.sub(r"\{(user|folder|status|session)\}", lambda m: values[m[1]], (HERE / "attached.md").read_text()))
 
 
 def otto_command():
@@ -744,10 +758,11 @@ def cmd_left(args):
         return  # no app or a broken config, which is no reason to complain whenever any Claude session ends
     if not folder or not capture_running(folder) or replaced(folder, session):
         return
-    if os.environ.get("OTTO_SESSION") or os.environ.get("OTTO_RESUMED") == str(folder):
+    cleared = event.get("reason") == "clear"
+    if os.environ.get("OTTO_SESSION") or (not cleared and os.environ.get("OTTO_RESUMED") == f"{session}:{folder}"):
         return  # the `otto` that opened the session asks whether to end the meeting
     purpose = json.loads((folder / "meeting.json").read_text())["purpose"]
-    if event.get("reason") == "clear":
+    if cleared:
         # What is left is a new session that has neither the instructions nor the meeting.
         print(f"\notto: still recording \"{purpose}\"; type /otto to keep listening", file=sys.stderr)
         sys.exit(2)
@@ -855,26 +870,27 @@ def cmd_stop(args):
         die(f"already stopped; summary: {summary}")
     # Capture ends first, so the last words are in the transcript the summary is written from.
     stop_capture(folder)
-    event = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "type": "stop"}
-    with open(folder / "asks.txt", "a") as f:
-        f.write(json.dumps(event, separators=(",", ":")) + "\n")
+    asks = folder / "asks.txt"
+    if '"type":"stop"' not in complete_lines(asks)[0]:
+        event = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "type": "stop"}
+        with open(asks, "a") as f:
+            f.write(json.dumps(event, separators=(",", ":")) + "\n")
     if args.no_wait:
         print("stopped")
         return
     print("waiting for the summary...")
-    begun = time.time()
+    begun, told = time.time(), False
     while time.time() < begun + args.timeout:
         if summary.exists() and summary.stat().st_size:
             print(f"summary: {summary}")
             purge(load_config()["retentionDays"])
             return
-        if time.time() > begun + UNREAD and read_offset(folder / ".watch-offset") < (folder / "asks.txt").stat().st_size:
-            config = load_config()
-            finish(folder, config, json.loads((folder / "meeting.json").read_text()))
-            purge(config["retentionDays"])
-            return
+        # Its session may be busy as well as closed, and a second Claude must not write into one that is open.
+        if not told and time.time() > begun + UNREAD and read_offset(folder / ".watch-offset") < asks.stat().st_size:
+            told = True
+            print("no Claude session has reacted yet. If you closed it, press Ctrl-C and run: otto finish")
         time.sleep(0.5)
-    die(f"no summary after {args.timeout:.0f} s. Is the Claude session still open? The transcript is in {folder}")
+    die(f"no summary after {args.timeout:.0f} s. If its Claude session is closed, run: otto finish. The transcript is in {folder}")
 
 
 def cmd_status(args):
