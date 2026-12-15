@@ -314,7 +314,13 @@ def watch(folder, me):
 
 # --- start, resume, stop
 
+def check_app():
+    if not MEETCAP.exists():
+        die(f"no Otto.app; run {CAP}/scripts/build-app.sh")
+
+
 def load_config(path=None):
+    check_app()
     out = subprocess.run([str(MEETCAP), "config", *(["--config", str(path)] if path else [])], capture_output=True, text=True)
     if out.returncode:
         die(out.stderr.strip())
@@ -575,8 +581,24 @@ def finish(folder, config, meeting):
     die(f"no summary was written. The transcript is in {folder}")
 
 
+def watched(folder):
+    """Whether a session still listens. One that was just closed gets a moment to let go."""
+    with open(folder / ".watch-lock", "w") as lock:
+        end = time.time() + 5
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                if time.time() > end:
+                    return True
+                time.sleep(0.1)
+
+
 def cmd_finish(args):
     folder = current()
+    if watched(folder):
+        die("a Claude session is still listening to this meeting; run: otto stop")
     finish(folder, load_config(), json.loads((folder / "meeting.json").read_text()))
 
 
@@ -639,8 +661,7 @@ def start_capture(folder, extra):
 
 
 def check_can_start():
-    if not MEETCAP.exists():
-        die(f"no Otto.app; run {CAP}/scripts/build-app.sh")
+    check_app()
     if pid := starting_pid():
         already_starting(pid)
     last = last_started()
