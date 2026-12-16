@@ -7,10 +7,8 @@ Bring Claude Code into your Teams meetings and Slack huddles. Ask a question out
 - **Answers during the meeting**, by voice or hotkey
 - **Notes as you go**: decisions, action items and open questions, updated every 10 minutes
 - **A summary at the end**, with speakers named from the call window where possible
-- **Past summaries in the menu bar**, one click from a readable page
+- **Past meetings at hand**: summaries in the menu bar, search across meetings, and a recap of what is still open
 - **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends
-
-For Apple silicon Macs. Requires Claude Code.
 
 ## Install
 
@@ -20,35 +18,17 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/otto
 ```
 
-If Homebrew refuses to load the cask from an untrusted tap, trust it first with `brew trust dtanner/tap`, then install again.
-
-This installs `Otto.app` and the `otto` command. To upgrade later: `brew update && brew upgrade --cask otto`.
-
-Otto was called Meeting Assistant, with a `meet` command, until version 0.6.0. `brew upgrade` moves an install to the new name; the command is `otto` from then on. The first run moves `~/.config/meeting-assistant` to `~/.config/otto`. Permissions carry over, because the app keeps its bundle ID. If **Start at Login** was on, check it is still on in the menu.
+This installs `Otto.app` and the `otto` command. If Homebrew refuses to load the cask from an untrusted tap, run `brew trust dtanner/tap` and install again. To upgrade later: `brew update && brew upgrade --cask otto`.
 
 ### First-time setup
 
-Do this before a real meeting:
+Do this once, before a real meeting:
 
-1. Open Otto once from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent summaries](#reading-summaries).
+1. Open Otto from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent summaries](#reading-summaries).
 2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit. If you set [`meetingsDir`](#settings), trust that folder instead.
-3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got.
-4. Say a few words, then type "end the meeting" to Claude. Your words should be in the transcript and `summary.md` in the new folder under `~/Meetings`.
-
-Ctrl-C during the download stops it, and the next start downloads what is missing. Only one meeting starts at a time: a second `otto start` while the first is still downloading says so and stops.
-
-In a call, keep the Slack huddle or Teams meeting open in its own window, because speaker names are read from it.
-
-### From source
-
-Also needs Xcode with Swift 6.2 or later and Python 3.
-
-```
-meetcap/scripts/build-app.sh
-mkdir -p ~/.local/bin && ln -s "$PWD/otto/otto" ~/.local/bin/otto
-```
-
-The second line needs `~/.local/bin` on your PATH. The build script signs with your Developer ID or Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With none of them it signs ad-hoc, and macOS asks for every permission again after each build.
+3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got. Ctrl-C stops the download, and the next start fetches what is missing.
+4. Say a few words, then type "end the meeting" to Claude. Your words should be in `transcript.txt` and a `summary.md` in the new folder under `~/Meetings`.
+5. Optional: run `otto skill install` to add [`/otto`](#from-a-claude-session-you-already-have) and [`/otto-recall`](#past-meetings) to Claude Code.
 
 ### Permissions
 
@@ -61,21 +41,51 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 | Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
 | Notifications | Asking whether to end a meeting you may have forgotten | No reminders |
 
+### Upgrading from Meeting Assistant
+
+Otto was called Meeting Assistant, with a `meet` command, until version 0.6.0. `brew upgrade` moves an install to the new name, and the first run moves `~/.config/meeting-assistant` to `~/.config/otto`. Permissions carry over, because the app keeps its bundle ID. If **Start at Login** was on, check it is still on in the menu.
+
 ## Running a meeting
 
-- `otto start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. The purpose is optional. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
-- If the meeting is about one repo, run `otto start` inside it, or pass the folder from anywhere: `otto start --folder ~/code/billing`, or the name of a [saved folder](#saved-folders). Claude then runs in that folder, as if you had opened it there: with its `CLAUDE.md`, skills, agents, MCP servers, hooks and permission rules. It takes questions about the code to mean that folder. The meeting files still go to `~/Meetings`. The model and auto mode are Otto's. If Claude Code has never been used in the folder, it first asks whether you trust it
-- Such a session hears other people, and anyone near your microphone can say "Hey Otto". Claude is told to have you confirm by typing before anything others can see or that is hard to undo, but an action the folder's permission rules allow runs without a prompt, so think twice about a folder that allows a lot
-- Without a folder, Claude runs in the meeting's own folder and can still read everything in `codeDirs`
-- To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
-- Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
-- If you may have forgotten a meeting, a notification offers **End meeting** and **Keep recording**: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour. Ignoring it keeps recording; a meeting never ends by itself. If you had quit Claude, run `otto finish` after **End meeting** to get the summary
-- `otto stop`, from another terminal, also ends the recording and waits for `summary.md`. Leave the Claude session open until then; if you closed it, `otto finish` writes the summary
-- `otto resume` reopens Claude if you closed it while recording
-- `otto status` says whether a meeting is being recorded
-- `otto version` prints the version, and the folder if it is running from a checkout
+### Start
 
-Claude answers asks, keeps `notes.md`, and runs in Claude Code's auto mode: its own commands, notes and web search run without asking, and the auto-mode classifier decides on everything else. To name a speaker, say "Hey Otto, that was Priya", or "the one who talked about the backfill is Priya".
+Start Otto before you join the call: starting it during a call can leave the call's audio choppy until you rejoin (see [Call audio](#call-audio)).
+
+```
+otto start "backfill plan"
+```
+
+This records into a new folder under `~/Meetings` and opens Claude in this terminal. The purpose is optional. `--model` overrides the default model; anything after `--` goes to `meetcap listen`. Only one meeting records at a time.
+
+If the meeting is about one repo, run `otto start` inside it, or name the folder from anywhere: `otto start --folder ~/code/billing`, or a [saved folder](#saved-folders) by its name. Claude then runs in that folder as if you had opened it there, with its `CLAUDE.md`, skills, agents, MCP servers, hooks and permission rules, and takes questions about code to mean that folder. The meeting files still go to `~/Meetings`, and the model and auto mode are Otto's. If Claude Code has never been used in the folder, it first asks whether you trust it. Without a folder, Claude runs in the meeting's own folder and can read everything in `codeDirs`.
+
+In a call, keep the Slack huddle or Teams meeting open in its own window, because speaker names are read from it.
+
+### Ask
+
+- Press `ctrl+opt+o`, wait for the sound, and say what you want. A lower sound means nothing was heard
+- Or say "Hey Otto, …". "Hey Otto" alone plays the same sound and takes the next thing you say
+- Or type to Claude in the terminal
+
+Claude answers in a few lines, from the last minutes of the transcript, its notes, the code and the web. It keeps `notes.md` up to date every 10 minutes, if anything was said.
+
+To name a speaker, say "Hey Otto, that was Priya" (the last person who spoke on the call), or "the one who talked about the backfill is Priya".
+
+Claude runs in Claude Code's auto mode: its own commands, the notes and web search run without asking, and the auto-mode classifier decides on everything else. It hears other people, and anyone near your microphone can say "Hey Otto". It is told to have you confirm by typing before anything others can see or that is hard to undo, but an action that a folder's permission rules allow runs without a prompt, so think twice about running a meeting in a folder that allows a lot.
+
+### End
+
+- Type "end the meeting" to Claude, or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md` and `items.json`
+- Quitting Claude while recording asks whether to end the meeting: Enter ends it and writes the summary, `n` keeps recording. Closing the terminal window ends it too
+- `otto stop`, from another terminal, ends the recording and waits for the summary. Leave the Claude session open until then
+
+A meeting never ends by itself, but a notification offers **End meeting** and **Keep recording** when you may have forgotten one: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour.
+
+### If Claude was closed
+
+- `otto resume` reopens Claude while the meeting is still recording
+- `otto finish` ends the meeting and has Claude write the summary, for example after **End meeting** in a notification
+- `otto status` says whether a meeting is being recorded; `otto version` prints the version
 
 ### From a Claude session you already have
 
@@ -89,11 +99,11 @@ This links `/otto` and [`/otto-recall`](#past-meetings) into `~/.claude/skills` 
 
 - `/otto` or `/otto purpose` starts recording, or joins the meeting already being recorded. The meeting files go to `~/Meetings` as usual, and the session stays in its own directory
 - One session at a time answers and writes the notes and summary: the last one attached. The one before can still answer questions about the transcript when you type them, and quitting it doesn't affect the meeting
-- If you quit the attached session, recording goes on. `otto resume` reopens that session and listens again at once (after `claude --resume` it listens only once you type something), `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
+- If you quit the attached session, recording goes on. `otto resume` reopens that session and listens again at once (after a plain `claude --resume` it listens only once you type something), `/otto` attaches another, and `otto finish` ends the meeting and has that session write the summary
 - After `/clear` in the attached session, type `/otto` again
 - After the summary the session goes on as before
 
-The session keeps its own model, permission mode, permissions and hooks. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
+The session keeps its own model, permission mode, permissions and hooks, while it reads what other people say, so think twice in a session that may do a lot without asking. Asks and notes run with the session's whole context, which can cost more than a meeting session.
 
 ### From the menu bar
 
@@ -104,9 +114,7 @@ The session keeps its own model, permission mode, permissions and hooks. It read
 - a **Recent** folder: up to 8, from your past meetings and then from where you used Claude Code most in the last 30 days
 - **Choose Folder…**, for any other. Tick **Keep in the Start Meeting menu** there to save it
 
-Such a meeting has no purpose typed in, so it is listed by the heading of its summary.
-
-Claude runs in the folder you pick, see [Running a meeting](#running-a-meeting). For the Recent list, the menu reads `~/.claude/history.jsonl`, Claude Code's list of your prompts, and uses only the folder, session and time of each. Temporary folders and Claude's worktrees are left out.
+Claude runs in the folder you pick, as with [`otto start --folder`](#start). A meeting started from the menu has no purpose typed in, so it is listed by the heading of its summary. For the Recent list, the menu reads `~/.claude/history.jsonl`, Claude Code's list of your prompts, and uses only the folder, session and time of each. Temporary folders and Claude's worktrees are left out.
 
 #### Saved folders
 
@@ -122,14 +130,14 @@ Claude runs in the folder you pick, see [Running a meeting](#running-a-meeting).
 
 #### Another terminal
 
-The terminal is Terminal, unless `terminal` in the config file says otherwise. It is a command and its arguments, in which `{script}` stands for the script to run, `{folder}` for the meeting's folder (the home folder if it has none) and `{name}` for its name:
+The menu opens Terminal, unless `terminal` in the config file says otherwise. It is a command and its arguments, in which `{script}` stands for the script to run, `{folder}` for the meeting's folder (the home folder if it has none) and `{name}` for its name. If the command fails, the meeting starts in Terminal.
 
 | Terminal | `terminal` |
 |---|---|
 | iTerm | `["open", "-a", "iTerm", "{script}"]` |
 | Montty, in a new tab | `["/Applications/Montty.app/Contents/MacOS/montty", "tab", "new", "--focus", "--name", "{name}", "--dir", "{folder}", "--", "{script}"]` |
 
-Montty 0.6.5 and earlier open tabs only for a program running inside Montty. If the command fails, the meeting starts in Terminal.
+Montty 0.6.5 and earlier open tabs only for a program running inside Montty.
 
 ## Reading summaries
 
@@ -139,22 +147,36 @@ Opening Otto from Applications starts the menu. If it is already running, that o
 
 ## Past meetings
 
-`otto` answers questions about past meetings from their files, with no Claude call, so it is quick and gives the same answer every time. Each command takes `--since` and `--until` (`today`, `yesterday`, `monday`, `3d`, `12h`, `2w`, `2026-12-15`), `--with NAME`, `--folder` (a saved folder's name, a path, or the folder's own name) and `--json`, for other tools and skills.
+Ask about past meetings in any Claude Code session with `/otto-recall`, installed by `otto skill install`:
 
-- `otto list --since monday --with Ted` lists meetings, one line each, starting with the folder name
-- `otto search backfill --since 2w` prints the lines that contain the words, from transcripts, summaries and notes, with the lines around them. `--in summary,notes` leaves transcripts out; `--regex` takes a pattern. It says which meetings' transcripts were already [purged](#what-is-kept)
-- `otto show billing-sync` prints a meeting's summary and its items. The meeting is any part of its folder name or title, or `last`. `otto show billing-sync --transcript --from 19:34 --to 19:40` prints part of its transcript
-- `otto items --open --mine --since 3d` lists decisions, action items and open questions across meetings, each with a short id. `--owner Ted` and `--kind action` narrow it. A meeting still being recorded is included, from its notes
-- `otto item a3f2c1 done` closes an item; `dropped`, `ticket JIRA-123` and `open` also work. Statuses are kept in `.otto/items.json` in the meetings folder, on this Mac only
-- `otto reindex` gives meetings from before version 0.7.0 an `items.json`, from the headings of their summary
+- "/otto-recall I had a meeting with Dan yesterday, what did I say I'd do?"
+- "/otto-recall what did we decide about the backfill?"
+- "/otto-recall recap since monday", for a page of the open decisions, questions and action items, grouped and with duplicates merged. It opens in the browser and is kept in `recaps` in the meetings folder. To act on it, name the ids in the session: "make stories for a3f2c1 and b71c00"
 
-At the end of a meeting Claude writes `items.json` next to `summary.md`. `--mine` means the items whose owner is your `userName`; [`aliases`](#settings) in the config file tell it that "Teddy" is Ted. A first name already matches the full name.
+The skill only reads meetings; it never starts a recording. Claude can also pick it up without the slash command when you ask about a past meeting.
 
-`/otto-recall`, installed by `otto skill install`, is a skill on top of these commands. Ask in any Claude Code session: "I had a meeting with Dan yesterday, what did I say I'd do?", or "/otto-recall recap since monday" for a recap page of the open items, grouped and with duplicates merged. The page is in `recaps` in the meetings folder and opens in the browser. To act on it, name the ids in the session: "make stories for a3f2c1 and b71c00". The skill only reads meetings; it never starts a recording.
+It works through these `otto` commands, which you can run yourself. They read the meeting files with no Claude call, so they are quick and give the same answer every time:
+
+| Command | Answers |
+|---|---|
+| `otto list --since monday --with Ted` | Which meetings, one line each, starting with the folder name |
+| `otto search backfill --since 2w` | The lines that contain the words, from transcripts, summaries and notes, with the lines around them. `--in summary,notes` leaves transcripts out; `--regex` takes a pattern |
+| `otto show billing-sync` | A meeting's summary and its items. The meeting is any part of its folder name or title, or `last` |
+| `otto show billing-sync --transcript --from 19:34 --to 19:40` | Part of its transcript |
+| `otto items --open --mine --since 3d` | Decisions, action items and open questions across meetings, each with a short id. `--owner Ted` and `--kind action` narrow it |
+| `otto item a3f2c1 done` | Closes an item, so the next recap leaves it out. Also `dropped`, `ticket JIRA-123` and `open` |
+| `otto reindex` | Gives meetings from before version 0.7.0 an `items.json` from their summary |
+
+`list`, `search` and `items` take `--since` and `--until` (`today`, `yesterday`, `monday`, `3d`, `12h`, `2w`, `2026-12-15`), `--with NAME`, `--folder` (a saved folder's name, a path, or the folder's own name); `--json` works on those and on `show`, for other tools.
+
+- Claude writes `items.json` next to `summary.md` at the end of a meeting. A meeting still being recorded is included from its notes
+- `--mine` means the items whose owner is your `userName`. A first name matches the full name, and [`aliases`](#settings) in the config file add other names, such as "Teddy" for Ted
+- Item statuses are kept in `.otto/items.json` in the meetings folder, on this Mac only
+- Transcripts are [deleted after 7 days](#what-is-kept). Search then finds only summaries and notes, and says which meetings that applies to
 
 ## What is kept
 
-`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `items.json`, `notes.md` and `speakers.json` stay, so `otto search` finds only summaries and notes in older meetings. To search transcripts further back, raise `retentionDays`. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
+`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `items.json`, `notes.md` and `speakers.json` stay. To search transcripts further back, raise `retentionDays`. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
 
 Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. With `/otto` they are part of the session you attached. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
 
@@ -183,36 +205,42 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 ## Troubleshooting
 
-`meetcap.log` in the meeting folder is the first place to look.
+`meetcap.log` in the meeting folder is the first place to look. `meetcap` below means the recording program inside the app: `"/Applications/Otto.app/Contents/MacOS/meetcap"`, or `"meetcap/dist/Otto.app/Contents/MacOS/meetcap"` when built from source.
 
 - **"macOS does not let Otto record into a cloud-synced folder".** Dropbox, Google Drive, OneDrive and iCloud Drive folders are protected, and macOS refuses before Otto can ask for access. Set [`meetingsDir`](#settings) to a folder outside them
 - **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
-- **No `Dan:` lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
+- **None of your own lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
+- **The call's audio is choppy.** Otto was started while the call was running. Leave the call and rejoin; next time, start Otto first
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
-- **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
+- **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **No reminders.** Turn on Otto in System Settings > Notifications; choose the persistent style there to keep them on screen. A Focus, or sharing your screen, can hide them
 - **`otto stop` finds no summary.** The Claude session was closed or is waiting at a prompt. Once it is closed, `otto finish` writes the summary from the transcript
+- **A second `otto start` refuses.** Only one meeting starts at a time, also while the first start is still downloading the speech models
 
-`meetcap` in this file means the recording program inside the app: `"/Applications/Otto.app/Contents/MacOS/meetcap"`, or `"meetcap/dist/Otto.app/Contents/MacOS/meetcap"` when built from source.
+## How it works
 
-## Call audio
+### Call audio
 
 `meetcap listen` transcribes two streams into one `transcript.txt`:
 
-- `Dan:` lines from the microphone
+- Lines with your `userName` from the microphone
 - `Speaker 1:`, `Speaker 2:`, … lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+) and split by speaker with on-device diarization (Sortformer, up to 4 speakers). No virtual audio device and no change to the output device are needed. `--no-diarize` labels all call lines `Call:` instead
 
 The first run asks to allow Otto under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
 
-Speaker names come from the Slack huddle or Teams meeting window: while someone talks, the app highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs System Settings > Privacy & Security > Accessibility for Otto. Keep the huddle or meeting open in its own window. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
+Speaker names come from the Slack huddle or Teams meeting window: while someone talks, the app highlights their tile, and meetcap matches that to `Speaker N` and writes the name to `speakers.json` next to the transcript. This needs the Accessibility permission. `--no-names` turns it off; `meetcap huddle --watch 15` shows what meetcap can read.
 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 
-Speakers work: echo cancellation (Apple voice processing on the mic) removes whatever the Mac plays, the call included, from the mic signal before transcription, and keeps your voice when you talk over the call. `--no-echo-cancel` turns it off. As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
+You don't need headphones. Echo cancellation (Apple voice processing on the mic) removes whatever the Mac plays, the call included, from the mic signal before transcription, and keeps your voice when you talk over the call. `--no-echo-cancel` turns it off. As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
 
-Start Otto before joining the call. Echo cancellation reconfigures the mic and speakers when it starts, and a call that is already running sometimes stays choppy afterwards, both ways, until you leave and rejoin. Otto warns at start when Teams or Slack is already in a call. While Otto runs, macOS also plays other apps about 8 dB quieter; that is the least ducking Apple's echo cancellation allows.
+Echo cancellation has two costs. It reconfigures the mic and speakers when it starts, and a call that is already running sometimes stays choppy afterwards, both ways, until you leave and rejoin; that is why Otto should start first. And while Otto runs, macOS plays other apps about 8 dB quieter, the least ducking Apple's echo cancellation allows.
+
+### Events
+
+While the mic is captured, `meetcap listen` writes one JSON line per event to `asks.txt` next to the transcript: an `ask` for each hotkey press or wake phrase, a `notes` tick every 10 minutes if anything was said, and a `stop` at the end. The Claude session watches that file with `otto watch` and reads the transcript with `otto tail` only when an event comes.
 
 ### Fallback: BlackHole
 
@@ -224,23 +252,26 @@ If the process tap does not work (an older macOS, or a Teams build whose audio c
 
 Drawbacks: the Multi-Output Device disables the system volume keys, and every app routed to it is captured, not only the call.
 
-## Asking Claude
-
-While the mic is captured, `meetcap listen` writes events to `asks.txt` next to the transcript:
-
-- Press `ctrl+opt+o`, wait for the sound, and say the instruction. A lower sound means nothing was heard
-- Or say "Hey Otto, …". "Hey Otto" alone plays the same sound and takes the next thing you say
-- Every 10 minutes a notes tick is written, if anything was said
-
 ## Development
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and build status.
+
+### From source
+
+Needs Xcode with Swift 6.2 or later and Python 3.
+
+```
+meetcap/scripts/build-app.sh
+mkdir -p ~/.local/bin && ln -s "$PWD/otto/otto" ~/.local/bin/otto
+```
+
+The second line needs `~/.local/bin` on your PATH. The build script signs with your Developer ID or Apple Development certificate, or the identity in `MEETCAP_SIGN_IDENTITY`. With none of them it signs ad-hoc, and macOS asks for every permission again after each build.
 
 `just check` runs the tests, SwiftLint and a build, the same as CI. `just install-hooks` runs it before every commit.
 
 ### Running a local build
 
-A checkout and an installed release can sit side by side. Each `otto` starts the app it belongs to, so run the one in the checkout by its path:
+A checkout and an installed release can sit side by side. Each `otto` starts the app it belongs to, so run the one in the checkout through `just`:
 
 ```
 just run "trying a change"
@@ -250,7 +281,7 @@ just otto status      # any other otto command
 
 `just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores, or in `/tmp/otto-meetings` if the checkout is in a cloud-synced folder such as Dropbox. `just clean` removes the build output and `just clean-meetings` those meetings.
 
-Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skill are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
+Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skills are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
 - Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run`, `just stop` and `just otto` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
