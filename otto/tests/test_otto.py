@@ -444,6 +444,7 @@ exit 0
         module = self.load()
         base = Path(self.tmp.name).resolve()
         module.ROOT = base / "Meetings"
+        module.APP = base / "Otto.app"
         module.MEETCAP = OTTO
         module.APP_SCRIPT = base / "capture"
         module.APP_SCRIPT.write_text(f'#!/bin/sh\necho x >> "{base}/starts"\necho {os.getpid()} > "$2/meetcap.pid"\n')
@@ -457,6 +458,34 @@ exit 0
         with unittest.mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as out:
             module.cmd_attach(args)
             return module.current(), out.getvalue()
+
+    def test_starting_opens_the_menu_bar_app_unless_it_is_open(self):
+        module = self.attaching()
+        menu = module.APP / "Contents/Library/LoginItems/Otto Menu.app"
+        bin = module.ROOT.parent / "bin"
+        bin.mkdir()
+        (bin / "open").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{bin}/opened"\n')
+        (bin / "ps").write_text(f'#!/bin/sh\ncat "{bin}/running"\n')
+        for f in bin.iterdir():
+            f.chmod(0o755)
+        path = {"PATH": f"{bin}:{os.environ['PATH']}", "MEET_ROOT": ""}
+        (bin / "running").write_text("/Applications/Other.app/Contents/Library/LoginItems/Otto Menu.app/Contents/MacOS/meetingsmenu\n")
+
+        def opened(**env):
+            (bin / "opened").unlink(missing_ok=True)
+            with unittest.mock.patch.dict(os.environ, {**path, **env}):
+                module.open_menu()
+            return (bin / "opened").read_text().splitlines() if (bin / "opened").exists() else None
+
+        self.assertIsNone(opened())  # an app without a menu
+        menu.mkdir(parents=True)
+        self.assertEqual(opened(), ["-g", "-n", str(menu)])
+        self.assertEqual(opened(MEET_ROOT=str(module.ROOT)), ["-g", "-n", "--env", f"MEET_ROOT={module.ROOT}", str(menu)])
+        (bin / "opened").unlink()
+        self.attach(module, "a", "p", **path)
+        self.assertTrue((bin / "opened").exists())
+        (bin / "running").write_text(f"{menu}/Contents/MacOS/meetingsmenu\n")
+        self.assertIsNone(opened())
 
     def test_attach_starts_then_takes_over(self):
         module = self.attaching()

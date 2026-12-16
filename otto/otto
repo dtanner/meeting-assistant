@@ -722,6 +722,20 @@ def start_capture(folder, extra):
             signal.signal(sig, handler)
 
 
+def open_menu():
+    """Opens the menu bar app, whose icon shows that a meeting is being recorded. One that is already open is left alone,
+    since opening it again pops up its menu."""
+    menu = APP / "Contents/Library/LoginItems/Otto Menu.app"
+    running = subprocess.run(["ps", "-xwwo", "command="], capture_output=True, text=True).stdout.splitlines()
+    if not menu.is_dir() or any(command.startswith(f"{menu}/") for command in running):
+        return
+    meetings = ["--env", f"MEET_ROOT={root()}"] if os.environ.get("MEET_ROOT") else []
+    # -n: a copy of the app from elsewhere may be open, and it may watch another meetings folder.
+    out = subprocess.run(["open", "-g", "-n", *meetings, str(menu)], capture_output=True, text=True)
+    if out.returncode:
+        print(f"otto: could not open the menu bar app: {out.stderr.strip()}", file=sys.stderr)
+
+
 def check_can_start():
     check_app()
     if pid := starting_pid():
@@ -787,6 +801,7 @@ def begin(args, config, code, name=None):
         write_atomic(root() / ".current", f"{folder}\n")
     finally:
         release_start()
+    open_menu()
     return folder, meeting
 
 

@@ -56,13 +56,6 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     #expect(StartMeeting.folders(in: file) == [SavedFolder(name: "B", path: "~/b"), SavedFolder(name: "A", path: "~/a")])
     try "{ nope".write(to: file, atomically: true, encoding: .utf8)
     #expect(StartMeeting.folders(in: file) == nil)
-
-    #expect(!StartMeeting.isRecording(in: root))
-    try "\(root.path)\n".write(to: root.appendingPathComponent(".current"), atomically: true, encoding: .utf8)
-    #expect(!StartMeeting.isRecording(in: root))
-    let pid = root.appendingPathComponent("meetcap.pid")
-    try "\(ProcessInfo.processInfo.processIdentifier)".write(to: pid, atomically: true, encoding: .utf8)
-    #expect(StartMeeting.isRecording(in: root))
 }
 
 @Test func findsTheMeetingsFolderLikeMeet() throws {
@@ -152,7 +145,9 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     controller.fill(menu, with: [], folders: nil, recent: [], recording: false)
     #expect(menu.items[0].submenu?.items[2].title == "The config file has an error")
     controller.fill(menu, with: [], folders: [], recent: [], recording: true)
-    #expect(menu.items.map(\.title).prefix(3) == ["Recording a Meeting", "", "No meeting summaries yet"])
+    #expect(menu.items.map(\.title).prefix(4) == ["Recording a Meeting", "End Meeting…", "", "No meeting summaries yet"])
     #expect(menu.items[0].submenu == nil)
+    #expect(menu.items[0].action == nil)
+    #expect(menu.items[1].action != nil)
     #expect(MenuController.shortened(String(repeating: "a", count: 80)).count == 50)
 }

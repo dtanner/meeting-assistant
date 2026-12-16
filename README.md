@@ -61,6 +61,8 @@ If the meeting is about one repo, run `otto start` inside it, or name the folder
 
 In a call, keep the Slack huddle or Teams meeting open in its own window, because speaker names are read from it.
 
+While it records, the speech bubble in the menu bar is a red block with the time so far. Starting a meeting opens the menu bar app if it isn't running.
+
 ### Ask
 
 - Press `ctrl+opt+o`, wait for the sound, and say what you want. A lower sound means nothing was heard
@@ -77,7 +79,7 @@ Claude runs in Claude Code's auto mode: its own commands, the notes and web sear
 
 - Type "end the meeting" to Claude, or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md` and `items.json`
 - Quitting Claude while recording asks whether to end the meeting: Enter ends it and writes the summary, `n` keeps recording. Closing the terminal window ends it too
-- `otto stop`, from another terminal, ends the recording and waits for the summary. Leave the Claude session open until then
+- **End Meeting…** in the menu bar, or `otto stop` from another terminal, ends the recording and waits for the summary. Leave the Claude session open until then
 
 A meeting never ends by itself, but a notification offers **End meeting** and **Keep recording** when you may have forgotten one: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour.
 

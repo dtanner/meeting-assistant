@@ -6,7 +6,7 @@ struct SavedFolder: Decodable, Equatable {
     var path: String
 }
 
-/// What the Start Meeting menu needs: the saved folders in the config file, whether a meeting is running, and a way to run `otto`.
+/// What the Start Meeting menu needs: the saved folders in the config file, since when a meeting is recording, and a way to run `otto`.
 enum StartMeeting {
     static let configFile: URL = {
         // `~/.config/meeting-assistant` until version 0.6.0. Moved as meetcap's Config.moveOldFolder does.
@@ -28,15 +28,25 @@ enum StartMeeting {
         return config.folders ?? []
     }
 
-    /// The same check as `otto`: the last meeting's meetcap is alive.
-    static func isRecording(in root: URL = Meeting.root) -> Bool {
+    static let bootTime: Date = {
+        var time = timeval(), size = MemoryLayout<timeval>.stride
+        sysctlbyname("kern.boottime", &time, &size, nil, 0)
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec))
+    }()
+
+    /// When the meeting being recorded began, nil if there is none. The same check as `otto`: the last meeting's meetcap
+    /// is alive, and wrote its pid since the Mac started, since after a power loss the pid may be another program's.
+    static func recordingStart(in root: URL = Meeting.root, bootTime: Date = bootTime) -> Date? {
         func text(_ file: URL) -> String? {
             (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let folder = text(root.appendingPathComponent(".current")),
-              let pid = text(URL(fileURLWithPath: folder).appendingPathComponent("meetcap.pid")).flatMap(pid_t.init), pid > 0
-        else { return false }
-        return kill(pid, 0) == 0 || errno == EPERM
+        guard let folder = text(root.appendingPathComponent(".current")) else { return nil }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent("meetcap.pid")
+        guard let pid = text(file).flatMap(pid_t.init), pid > 0, kill(pid, 0) == 0,
+              let written = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date,
+              written > bootTime
+        else { return nil }
+        return written
     }
 
     /// `otto` in the "Otto.app" around this one.
