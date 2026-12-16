@@ -93,7 +93,8 @@ bump version="":
 
     Output only a bullet list (- item), one line per bullet, past tense. Cover what users will notice and merge
     related commits. Skip version bumps, CI and refactoring. Never use the word copilot."
-    if ! claude -p "$prompt" > "$notes" 2>/dev/null || [ ! -s "$notes" ]; then
+    # Without </dev/null, claude reads the answers piped into `just bump` as part of its prompt.
+    if ! claude -p "$prompt" < /dev/null > "$notes" 2>/dev/null || [ ! -s "$notes" ]; then
         echo "Claude did not write notes; using the commit subjects" >&2
         printf '%s\n' "$log" > "$notes"
     fi
