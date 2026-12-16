@@ -19,6 +19,9 @@ final class MicCapture {
     private var options: (channel: Int, meter: Bool, echoCancel: Bool) = (1, false, true)
     private var watchdog: Task<Void, Never>?
     private let lastBuffer = OSAllocatedUnfairLock(initialState: Date())
+    private var configObserver: NSObjectProtocol?
+    /// When the engine was last restarted in place, for the limit in `restartInPlace`.
+    private var inPlaceRestarts: [Date] = []
 
     /// Returns nil when access is granted, else the reason it is not.
     nonisolated static func requestPermission() async -> String? {
@@ -89,21 +92,58 @@ final class MicCapture {
     }
 
     private func tearDown() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
 
+    /// A new engine on the current devices, with voice processing when echo cancellation is on.
     private func startEngine() throws {
-        guard let continuation else { return }
-        let (_, meter, echoCancel) = options
-        let input = engine.inputNode
-        var channel = options.channel
-        if echoCancel {
+        if options.echoCancel {
+            let input = engine.inputNode
             try input.setVoiceProcessingEnabled(true)
             // Keep the call and other apps at full volume; by default voice processing turns them down.
             input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-            channel = 1
         }
+        let engine = engine
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restartInPlace(engine) }
+        }
+        try startTap()
+    }
+
+    /// Voice processing finishes setting up after it starts: with the built-in mic and a Babyface Pro as output, the
+    /// input comes up as 15 or 17 channels and turns into 31 a few milliseconds later. AVAudioEngine reports that as a
+    /// configuration change and stops. Rebuilding the engine then rebuilds voice processing, which reconfigures the mic
+    /// and speakers and makes a running call app rebuild its audio; on a work laptop the new engine stopped the same way,
+    /// every 4.5 s for the whole meeting, and the call was choppy. Starting the same engine again keeps voice processing
+    /// and picks up the settled format. Past 5 in 30 s it is left to the watchdog, which builds a new engine.
+    private func restartInPlace(_ changed: AVAudioEngine) {
+        guard changed === engine, !engine.isRunning else { return }
+        let now = Date()
+        inPlaceRestarts = inPlaceRestarts.filter { now.timeIntervalSince($0) < 30 } + [now]
+        guard inPlaceRestarts.count <= 5 else {
+            if inPlaceRestarts.count == 6 { report("[mic: audio setup keeps changing; leaving it to the watchdog]") }
+            return
+        }
+        report("[mic: audio setup changed; restarting the same engine]")
+        engine.inputNode.removeTap(onBus: 0)
+        do {
+            try startTap()
+        } catch {
+            report("[mic: restart failed: \(error); the watchdog will try a new engine]")
+        }
+    }
+
+    /// Installs the tap for the input's current format and starts the engine.
+    private func startTap() throws {
+        guard let continuation else { return }
+        let (_, meter, echoCancel) = options
+        let input = engine.inputNode
+        let channel = echoCancel ? 1 : options.channel
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
             throw MeetcapError("no microphone input available")
