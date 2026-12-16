@@ -5,6 +5,7 @@ Otto, a local live-meeting assistant (called Meeting Assistant, with a `meet` co
 - The plan, decisions and phase checklist are in `docs/PLAN.md`. Read it at the start of each session, work on the first unchecked phase and tick items off as they're done.
 - Don't change a recorded decision without asking Dan first.
 - Commit at the end of each phase only when Dan says to.
+- Changes go through pull requests: commit on a branch, push it and open a PR with `gh pr create`. Never commit or push to `main` directly.
 - Never commit audio, transcripts or meeting folders.
 - Never use the word "copilot" for this project or its tool, in docs, code, prompts or replies. Say Otto or "meeting assistant".
 
