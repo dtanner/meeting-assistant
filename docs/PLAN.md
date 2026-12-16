@@ -26,6 +26,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Model | Default Opus 5.5 (`claude-opus-5-5`), since Sonnet 5.5 was too weak for conversation in the session (decided 2026-12-15, issue #6; was Sonnet 5.5). Long looks through code go to a subagent so the session stays free for asks. `--model` overrides the default |
 | Claude permissions | Auto mode with an allow list (Otto's commands, `notes.md`/`summary.md`, web search, subagents); the auto-mode classifier decides the rest. Manual mode was too strict (decided 2026-12-15, issue #7; was manual mode with per-action approval). External actions (Slack/Jira via MCP) only when Dan asks |
 | Storage | `~/Meetings/YYYY-MM-DD-HHMM-<slug>/`; the folder is `meetingsDir` in the config file, default `~/Meetings`, read by `otto` and the menu bar app, with `MEET_ROOT` as an override for tests (decided 2026-12-14, issue #4). Keep `summary.md` and `notes.md`. Purge raw `transcript.txt` and `asks.txt` after 7 days |
+| Past meetings | Three layers (design reviewed by Dan and Ted, 2026-12-16): each meeting folder stores facts (`items.json` written by Claude at the end with a fixed schema, `meeting.json` with start, end and participants); `otto list`, `search`, `show`, `items`, `item` answer queries with no LLM and take `--json`; skills apply judgement on top. Search is literal grep, no embeddings. Item status (done, dropped, ticket) lives in `.otto/items.json` in the meetings folder, per user, best effort, never shared. The purge window stays as it is; people raise `retentionDays` if they want transcripts searchable longer. Recaps include a meeting still being recorded, from its `notes.md`. The skill is `/otto-recall` (named 2026-12-16), a separate read-only skill that both answers questions and makes the HTML recap, and `otto skill install` installs it with `/otto` |
 | Consent | No tooling; Dan handles it |
 | Billing | Personal dev: Claude Pro subscription (watch usage limits). Work: Console/API billing, budget < ~$200/mo |
 | Config | `~/.config/otto/config.json` (wake phrases, hotkey, app bundle IDs, notes interval, retention days, default model) |
@@ -123,6 +124,7 @@ Phase 2 results (2026-12-10):
 - Bleed rule changed (Dan, 2026-12-11: no headphones): echo cancellation on the mic is on by default. `AVAudioInputNode.setVoiceProcessingEnabled(true)` with other-audio ducking off; the processed voice is channel 1 (the voice-processing input reports 31 channels with the Babyface FM3 input and Babyface Pro output), so `--channel` does not apply; `--no-echo-cancel` turns it off. Touching `engine.mainMixerNode` made output init fail (-10875); without it, it starts. Test: the test utterances played through the speakers with the text filter off (`--keep-bleed`) produced no `Dan:` bleed lines, while Dan talking over the playback came through clean. The text filter stays on as a backstop
 - Solo echo test (2026-12-11): `meetcap/scripts/echo-test.sh [--huddle] [--robot "MacBook Pro Speakers"]` plays `conversation.wav` through the default output as the fake call while "Dan" says `samples/echo-script.txt` over it, then scores both sides (`echo-score.py`). Without `--robot` it prompts Dan to read the lines. `--robot` uses a synthetic voice on a second output device, which the echo canceller leaves alone. `--huddle` requires Slack to hold the mic at each check during the run. The text bleed filter is off. Results, all `--robot`: during a solo huddle, 46/49 script words (the misses are spelling, "7" for "seven"), 0 call phrases in `Dan:` lines, 141/142 call words, pass twice; no huddle, pass; control with `--no-echo-cancel`, 130 call phrases leaked, fail. Not covered: Dan's real voice over the call, and a remote voice through Slack's own playback with echo cancellation on
 - Slack had released the mic right after meetcap stopped in one run and was back on it under a minute later. Cause unknown; possibly Slack restarting its audio when meetcap's voice processing shuts down. Check on a real call that starting and stopping meetcap does not interrupt the call audio
+- Voice processing side effects (2026-12-16): Dan saw quieter audio, and choppy audio both ways in 2 of 10 Teams meetings, evident from the start and cleared by rejoining. Measured with a stand-in call app on the Babyface FM3 and Babyface Pro: with ducking at `.min`, other apps play 8 dB quieter the whole time (default ducking is 30 dB; `enableAdvancedDucking` made it 30 dB). Starting voice processing next to a running call app costs it 0.7-1.3 s of audio, and in 2 of 3 first starts a burst of 3 device changes in 5 s (3 rebuilds, ~6 s lost). With Otto started first, the call app joined cleanly 3 of 3 times. The process tap caused no glitches. `meetcap listen` now warns at start (terminal and a `warning` event for the session) when a call app is already using the mic and echo cancellation is on. Not done: an own echo canceller fed by the tap, which would remove the ducking and the reconfiguration
 
 ### Phase 3: Diarization and speaker names on the call stream
 - [x] Sortformer streaming diarization on call audio
@@ -259,6 +261,24 @@ Phase 6e results (2026-12-15), with a fake recorder, made-up transcript lines an
 - A killed Claude leaves its monitor command running, so `otto watch` ends by itself once nobody reads its output
 - A skill's `allowed-tools` end at the user's next message, so `otto skill install` offers rules for the settings file
 - A `SessionEnd` hook in a skill's frontmatter is registered but doesn't run on `/exit`, so that hook goes in the settings file too. It can't ask, and its message shows only with exit code 2, after Claude Code's own "failed"
+
+### Phase 6f: Search and recap past meetings
+
+Design: https://claude.ai/artifact/Rcn4eGwpkjqTQbXbXAwhPv
+
+- [x] `meeting.json` gets `started` at the start, and `ended` and `participants` when `otto` stops capture; older meetings fall back to the folder name and file times
+- [x] `otto list`, `search`, `show` with `--since`/`--until`/`--with`/`--folder`/`--json`; `aliases` in the config file
+- [x] `items.json` written with `summary.md` (prompt), parsed from the summary or notes headings when missing; `otto items`, `otto item`, `otto reindex`; status in `.otto/items.json`
+- [x] `/otto-recall` skill: answers questions, plans a recap that `otto recap` renders as HTML; installed by `otto skill install`
+- [x] README
+- [ ] A real meeting ends with a valid `items.json`
+- [ ] `/otto-recall` answers "what did I say I'd do" about a real meeting, and makes a recap page
+- **Done when:** a recap since yesterday lists the open items of real meetings, and an item closed with `otto item` drops out of the next one
+
+Phase 6f notes (2026-12-16):
+- Item ids are the first 6 hex digits of a hash of the meeting folder, kind and words of the text, so they stay the same when `items.json` is written again; `otto item` takes 4 or more of them. An item from `notes.md` gets a new id if the summary rewords it, so a status set during the meeting may not carry over
+- The recap page is rendered by `otto` from a short JSON plan Claude writes (groups, merged ids, notes), not written by Claude as HTML: fewer output tokens, the same look every time, and text from calls is escaped. Open items in the range that no group names are listed at the end, so nothing is lost
+- A meeting counts for `--since` if it started before and ran past it, but an older meeting's end is guessed from file times, so none counts as longer than 12 hours
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions

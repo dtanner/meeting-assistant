@@ -1,6 +1,6 @@
 ---
 name: otto
-description: Attach this session to a live meeting, so it hears the conversation and answers "Hey Otto". Starts recording if no meeting is running.
+description: Attach this session to a live meeting, so it hears the conversation and answers "Hey Otto". Starts recording if no meeting is running. For past meetings, use /otto-recall.
 argument-hint: "[purpose]"
 disable-model-invocation: true
 allowed-tools: Bash("${CLAUDE_SKILL_DIR}/otto" attach *) Bash(otto tail *) Bash(otto watch) Monitor(otto watch)

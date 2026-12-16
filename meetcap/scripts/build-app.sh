@@ -27,7 +27,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/otto" "$menu/Contents/Ma
 cp Support/Info.plist "$app/Contents/Info.plist"
 cp "$bin/meetcap" "$app/Contents/MacOS/meetcap"
 cp ../otto/otto ../otto/prompt.md ../otto/attached.md scripts/meetcap-app.sh "$app/Contents/Resources/otto/"
-cp -R ../otto/skill "$app/Contents/Resources/otto/"
+cp -R ../otto/skill ../otto/recall-skill "$app/Contents/Resources/otto/"
 cp "$bin/meetingsmenu" "$menu/Contents/MacOS/"
 cp Support/AppIcon.icns "$menu/Contents/Resources/"
 cp Support/Menu-Info.plist "$menu/Contents/Info.plist"

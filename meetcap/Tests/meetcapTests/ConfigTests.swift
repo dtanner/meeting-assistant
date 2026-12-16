@@ -32,3 +32,11 @@ import Testing
     Config.moveOldFolder(old, to: new)
     #expect(try FileManager.default.destinationOfSymbolicLink(atPath: new.path) == target.path)
 }
+
+@Test func readsAliases() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data(#"{"aliases": {"Ted": ["Ted Naleid", "Teddy"]}}"#.utf8).write(to: file)
+    #expect(try Config.load(from: file).aliases == ["Ted": ["Ted Naleid", "Teddy"]])
+    #expect(Config().aliases.isEmpty)
+}

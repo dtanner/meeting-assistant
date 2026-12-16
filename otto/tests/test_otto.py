@@ -611,10 +611,15 @@ exit 0
         link = claude / "skills/otto"
         self.assertTrue((link / "SKILL.md").is_file())
         self.assertEqual((link / "otto").resolve(), OTTO)
+        recap = claude / "skills/otto-recall"
+        self.assertIn("name: otto-recall", (recap / "SKILL.md").read_text())
+        self.assertEqual((recap / "otto").resolve(), OTTO)
         install("y")
         after = json.loads(settings.read_text())
         self.assertEqual(after["permissions"]["allow"][0], "Bash(ls)")
         self.assertIn(f"Edit(/{module.ROOT}/*/notes.md)", after["permissions"]["allow"])
+        self.assertIn(f"Edit(/{module.ROOT}/*/items.json)", after["permissions"]["allow"])
+        self.assertIn(f"Edit(/{module.ROOT}/recaps/*)", after["permissions"]["allow"])
         # A change saved while the question waits is kept.
         settings.write_text(json.dumps(before))
 
