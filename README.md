@@ -64,7 +64,9 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 ## Running a meeting
 
 - `otto start "purpose"` records into a new folder under `~/Meetings` and opens Claude in this terminal. The purpose is optional. `--model` overrides the default model; anything after `--` goes to `meetcap listen`
-- If the meeting is about one repo, run `otto start` inside it, or pass the folder from anywhere: `otto start --folder ~/code/billing`, or the name of a [saved folder](#saved-folders). Claude then starts with that folder's `CLAUDE.md`, skills and agents, and takes questions about the code to mean it. The meeting files still go to `~/Meetings`, and the folder's permissions and hooks are not used. Otherwise Claude can still read everything in `codeDirs`
+- If the meeting is about one repo, run `otto start` inside it, or pass the folder from anywhere: `otto start --folder ~/code/billing`, or the name of a [saved folder](#saved-folders). Claude then runs in that folder, as if you had opened it there: with its `CLAUDE.md`, skills, agents, MCP servers, hooks and permission rules. It takes questions about the code to mean that folder. The meeting files still go to `~/Meetings`. The model and auto mode are Otto's. If Claude Code has never been used in the folder, it first asks whether you trust it
+- Such a session hears other people, and anyone near your microphone can say "Hey Otto". Claude is told to have you confirm by typing before anything others can see or that is hard to undo, but an action the folder's permission rules allow runs without a prompt, so think twice about a folder that allows a lot
+- Without a folder, Claude runs in the meeting's own folder and can still read everything in `codeDirs`
 - To end the meeting, type "end the meeting" to Claude or say "Hey Otto, end the meeting". Claude stops the recording and writes `summary.md`
 - Quitting Claude while recording asks whether to end the meeting. Enter ends it and writes the summary; `n` keeps recording. Closing the terminal window ends it too
 - If you may have forgotten a meeting, a notification offers **End meeting** and **Keep recording**: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour. Ignoring it keeps recording; a meeting never ends by itself. If you had quit Claude, run `otto finish` after **End meeting** to get the summary
@@ -91,7 +93,7 @@ This links `/otto` and [`/otto-recall`](#past-meetings) into `~/.claude/skills` 
 - After `/clear` in the attached session, type `/otto` again
 - After the summary the session goes on as before
 
-The session keeps its own permissions and hooks, unlike one opened by `otto start`. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
+The session keeps its own model, permission mode, permissions and hooks. It reads what other people say, and anyone near your microphone can say "Hey Otto", so think twice in a session that may do a lot without asking. Asks and notes run on the session's own model with its whole context, which can cost more than a meeting session.
 
 ### From the menu bar
 
@@ -99,9 +101,12 @@ The session keeps its own permissions and hooks, unlike one opened by `otto star
 
 - **No Folder**, when it isn't about any one folder
 - a saved folder, by its name
+- a **Recent** folder: up to 8, from your past meetings and then from where you used Claude Code most in the last 30 days
 - **Choose Folder…**, for any other. Tick **Keep in the Start Meeting menu** there to save it
 
 Such a meeting has no purpose typed in, so it is listed by the heading of its summary.
+
+Claude runs in the folder you pick, see [Running a meeting](#running-a-meeting). For the Recent list, the menu reads `~/.claude/history.jsonl`, Claude Code's list of your prompts, and uses only the folder, session and time of each. Temporary folders and Claude's worktrees are left out.
 
 #### Saved folders
 
@@ -240,13 +245,14 @@ A checkout and an installed release can sit side by side. Each `otto` starts the
 ```
 just run "trying a change"
 just stop             # from another terminal
+just otto status      # any other otto command
 ```
 
 `just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores, or in `/tmp/otto-meetings` if the checkout is in a cloud-synced folder such as Dropbox. `just clean` removes the build output and `just clean-meetings` those meetings.
 
 Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skill are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
 
-- Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run` and `just stop` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself for other `otto/otto` commands, and before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
+- Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run`, `just stop` and `just otto` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
 - To test the transcription alone, without a microphone or Claude: `swift run --package-path meetcap meetcap listen --input <audio file> --out /tmp/transcript.txt`
 

@@ -1,5 +1,11 @@
 import Foundation
 
+/// A folder the user often has meetings about. `otto` expands a `~` in the path.
+struct SavedFolder: Decodable, Equatable {
+    var name: String
+    var path: String
+}
+
 /// What the Start Meeting menu needs: the saved folders in the config file, whether a meeting is running, and a way to run `otto`.
 enum StartMeeting {
     static let configFile: URL = {
@@ -13,14 +19,13 @@ enum StartMeeting {
         return new.appendingPathComponent("config.json")
     }()
 
-    /// Names of the saved folders in the order of the file; none without a file, nil if it can't be read. `otto` reads the rest.
-    static func folders(in file: URL = configFile) -> [String]? {
-        struct Folder: Decodable { var name: String }
-        struct Config: Decodable { var folders: [Folder]? }
+    /// The saved folders in the order of the file; none without a file, nil if it can't be read.
+    static func folders(in file: URL = configFile) -> [SavedFolder]? {
+        struct Config: Decodable { var folders: [SavedFolder]? }
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         guard let data = try? Data(contentsOf: file), let config = try? JSONDecoder().decode(Config.self, from: data)
         else { return nil }
-        return config.folders?.map(\.name) ?? []
+        return config.folders ?? []
     }
 
     /// The same check as `otto`: the last meeting's meetcap is alive.

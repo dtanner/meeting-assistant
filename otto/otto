@@ -2,8 +2,8 @@
 """Runs a meeting: capture in the background, Claude Code in this terminal.
 
   otto start ["purpose"] [--folder NAME_OR_PATH] [--model M] [-- meetcap listen options]
-                                     Claude gets the CLAUDE.md and skills of the folder, or else of the git repo it
-                                     is run in. NAME is a saved folder
+                                     Claude runs in the folder, or else in the git repo this is run in, with its
+                                     CLAUDE.md, skills and settings. NAME is a saved folder
   otto open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
   otto folder add NAME PATH          save a folder you often have meetings about
   otto folder remove NAME            forget it; the folder itself and its meetings stay
@@ -457,12 +457,23 @@ def session_rules(otto, meetings):
     ]
 
 
-def instructions(folder, config, meeting, otto="otto"):
+def instructions(folder, config, meeting, otto="otto", in_folder=False):
     code = meeting.get("codeDir")
     about = f"This meeting is about the code in `{code}`. Questions about code mean that unless they say otherwise." if code else ""
+    if in_folder:
+        about += (f" This session runs in that folder, so its `CLAUDE.md`, skills and settings apply. Where they say something "
+                  f"else about events, notes or the summary, follow what is written here. Write meeting files only in `{folder}`, "
+                  "never in the code folder, unless asked for a copy. The folder's permission rules may allow an action without a "
+                  "prompt, so having it confirmed first, as under Outside actions, is up to you.")
     text = (HERE / "prompt.md").read_text().replace("`otto ", f"`{otto} ")
     values = {"user": config["userName"], "code": about, "folder": str(folder), "purpose": meeting["purpose"]}
     return re.sub(r"\{(user|code|folder|purpose)\}", lambda m: values[m[1]], text)
+
+
+def folder_session(meeting, resume, once):
+    """The ID of the session that runs in the folder the meeting is about. None without such a folder, for a meeting
+    started by an older version, and for the fresh session that only writes a summary, since the folder may be gone."""
+    return meeting.get("folderSession") if resume or not once else None
 
 
 def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=False):
@@ -477,25 +488,30 @@ def claude_command(folder, config, meeting, prompt="Start.", resume=False, once=
     command = ["claude", "--permission-mode", "auto", "--settings", json.dumps({"permissions": {"allow": allow}})]
     if session:
         return [*command, "--add-dir", str(folder), "--resume", session["id"], "--print", "--", prompt]
+    own = folder_session(meeting, resume, once)
     command += ["--model", meeting["model"], "--name", folder.name,
-                "--append-system-prompt", instructions(folder, config, meeting)]
-    # Claude keeps running in the meeting folder. An added folder brings its skills and CLAUDE.md (see claude_env), but
-    # not its permissions or hooks, so it can't loosen the list above.
-    code = meeting.get("codeDir")
-    dirs = ([code] if code else []) + [str(Path(d).expanduser()) for d in config["codeDirs"]]
+                "--append-system-prompt", instructions(folder, config, meeting, in_folder=bool(own))]
+    # An added folder brings its skills and CLAUDE.md (see claude_env), but not its permissions or hooks.
+    other = str(folder) if own else meeting.get("codeDir")
+    dirs = ([other] if other else []) + [str(Path(d).expanduser()) for d in config["codeDirs"]]
     dirs = [d for d in dirs if Path(d).is_dir()]
     if dirs:
         command += ["--add-dir", *dirs]
-    if resume:
+    if own:
+        # By its ID, since --continue opens the last session in the folder, whatever it was about.
+        command += ["--resume" if resume else "--session-id", own]
+    elif resume:
         command += ["--continue"]
     if once:
         command += ["--print"]
     return command + ["--", prompt]
 
 
-def claude_cwd(folder, meeting, resume):
+def claude_cwd(folder, meeting, resume, once=False):
     """Claude Code finds a session only from the directory it was started in."""
-    return meeting["session"]["cwd"] if resume and meeting.get("session") else folder
+    if resume and meeting.get("session"):
+        return meeting["session"]["cwd"]
+    return meeting["codeDir"] if folder_session(meeting, resume, once) else folder
 
 
 def claude_env(folder, token=None):
@@ -508,10 +524,13 @@ def claude_env(folder, token=None):
 
 def run_claude(folder, config, meeting, resume=False):
     prompt = "Start the monitor again." if resume else "Start."
+    if meeting.get("codeDir") and not resume:
+        meeting = dict(meeting, folderSession=str(uuid.uuid4()))
+        write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
     command = claude_command(folder, config, meeting, prompt, resume)
     cwd = claude_cwd(folder, meeting, resume)
     if not Path(cwd).is_dir():
-        die(f"the directory of the attached session is gone: {cwd}. Type /otto in another session, or run: otto finish")
+        die(f"the directory of the meeting's session is gone: {cwd}. Type /otto in another session, or run: otto finish")
     if resume and meeting.get("session"):
         # An attached session stays itself: its own ID, and free to attach to other meetings later.
         me, env = meeting["session"]["id"], dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
@@ -519,7 +538,7 @@ def run_claude(folder, config, meeting, resume=False):
             env.pop(name, None)
         env["OTTO_RESUMED"] = f"{me}:{folder}"  # `cmd_left` leaves this meeting to the question below
     else:
-        me = str(uuid.uuid4())
+        me = meeting.get("folderSession") or str(uuid.uuid4())
         env = claude_env(folder, me)
     claim(folder, me)
 
@@ -608,12 +627,13 @@ def finish(folder, config, meeting):
               f"for: run `otto tail --all`, then write {folder}/items.json and {folder}/summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
-        if not Path(claude_cwd(folder, meeting, resume)).is_dir():
+        cwd = claude_cwd(folder, meeting, resume, once=True)
+        if not Path(cwd).is_dir():
             continue
         command = claude_command(folder, config, meeting, prompt, resume, once=True)
         try:
-            subprocess.run(command, cwd=claude_cwd(folder, meeting, resume), env=claude_env(folder),
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=300)
+            subprocess.run(command, cwd=cwd, env=claude_env(folder), stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, timeout=300)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             print(f"otto: {error}", file=sys.stderr)
             break

@@ -26,6 +26,11 @@ build:
 run *args: not-recording build
     MEET_ROOT="{{dev_meetings}}" otto/otto start "$@"
 
+# Run any `otto` command with this checkout on the meetings of `just run`, such as `just otto status`. Doesn't build
+[positional-arguments]
+otto *args:
+    @MEET_ROOT="{{dev_meetings}}" otto/otto "$@"
+
 # End the meeting started with `just run`, from another terminal
 stop:
     MEET_ROOT="{{dev_meetings}}" otto/otto stop
