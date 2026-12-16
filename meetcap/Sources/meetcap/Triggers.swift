@@ -4,7 +4,7 @@ import Foundation
 
 /// One line of asks.txt, which the meeting's Claude Code session watches.
 struct TriggerEvent: Codable, Equatable {
-    enum Kind: String, Codable { case ask, notes, stop }
+    enum Kind: String, Codable { case ask, notes, stop, warning }
     enum Source: String, Codable { case hotkey, wake }
     var type: Kind
     var source: Source?

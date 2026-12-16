@@ -93,6 +93,20 @@ struct Pipeline {
     let stop: (@MainActor () -> Void)?
 }
 
+/// Turning on echo cancellation reconfigures the mic and speakers. A call app already in a call has to rebuild its
+/// audio, and in tests on a Babyface FM3 and Babyface Pro, 2 of 3 such starts sent it a burst of changes; real Teams
+/// calls stayed choppy until rejoined in 2 of 10 meetings. A call app that joins after Otto started was unaffected.
+func joinedCallWarning(apps: [String]) -> String? {
+    joinedCallWarning(inCall: appsRecording(apps: apps))
+}
+
+func joinedCallWarning(inCall: [String]) -> String? {
+    guard !inCall.isEmpty else { return nil }
+    let names = inCall.joined(separator: " and ")
+    return "\(names) \(inCall.count == 1 ? "is" : "are") already in a call. Starting Otto then can make the call's "
+        + "audio choppy; if it does, leave the call and rejoin. Start Otto before joining to avoid it."
+}
+
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
@@ -128,6 +142,7 @@ func listen(
     }
 
     var pipelines: [Pipeline] = []
+    var callWarning: String?
     if let input {
         let diarizer = diarize == true ? try await CallDiarizer(progressHandler: setup.handler) : nil
         var frames = try fileFrames(input)
@@ -140,6 +155,8 @@ func listen(
                 fail("microphone access \(reason): allow Otto (or your terminal app) in System Settings > Privacy & Security > Microphone")
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
+            if options.echoCancel { callWarning = joinedCallWarning(apps: callApps) }
+            if let callWarning { report("[setup] warning: \(callWarning)") }
             let capture = MicCapture()
             let frames = try capture.start(channel: options.channel, meter: options.meter, echoCancel: options.echoCancel)
             if let seconds = options.testStopMicAfter {
@@ -181,6 +198,8 @@ func listen(
     let asks = folder.appendingPathComponent("asks.txt")
     if let triggers, let own = pipelines.first?.listener {
         triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own)
+        // Also to the meeting's Claude session, since a meeting started from the menu shows no terminal output.
+        if let callWarning { try EventWriter(url: asks).write(TriggerEvent(.warning, text: callWarning, at: Date())) }
     }
     defer { triggerRun?.stop() }
 

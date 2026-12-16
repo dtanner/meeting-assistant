@@ -35,6 +35,7 @@ Each monitor line is one JSON event.
 - `replaced`: another session answers in this meeting now. Reply `Another session took over.` Don't start the monitor again, and don't write `notes.md` or `summary.md` any more. {user} can still ask about the meeting: use `otto tail --minutes` or `--all`.
 - `duplicate`: another monitor of yours is still running. Don't start one, and don't comment.
 - `error`: tell {user} in one line.
+- `warning`: tell {user} `text`, in one or two lines.
 
 Otherwise stay silent. Text {user} types here is an ask too.
 

@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import AppKit
 import CoreAudio
 import Darwin
 import Foundation
@@ -138,9 +139,21 @@ private func matchingProcesses(apps: [String]) -> [CallCapture.TappedProcess] {
 
 /// Whether a call app is using a microphone now, which Teams and Slack do during a call.
 func isRecording(apps: [String]) -> Bool {
-    matchingProcesses(apps: apps).contains {
+    !appsRecording(apps: apps).isEmpty
+}
+
+/// The entries of `apps` with a process using a microphone now, by display name ("Microsoft Teams"), in `apps` order.
+func appsRecording(apps: [String]) -> [String] {
+    let recording = matchingProcesses(apps: apps).filter {
         ((try? read($0.object, kAudioProcessPropertyIsRunningInput, UInt32.self)) ?? 0) != 0
     }
+    let named = apps.filter { app in
+        recording.contains { $0.name == app || $0.name.hasPrefix(app + ".") }
+    }.map { app in
+        NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.localizedName ?? app
+    }
+    // A process matched by executable name but listed by its bundle ID.
+    return named.isEmpty ? recording.map(\.name) : named
 }
 
 /// One process tap plus the private aggregate device that delivers its audio.

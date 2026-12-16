@@ -191,6 +191,8 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 
 Speakers work: echo cancellation (Apple voice processing on the mic) removes whatever the Mac plays, the call included, from the mic signal before transcription, and keeps your voice when you talk over the call. `--no-echo-cancel` turns it off. As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
 
+Start Otto before joining the call. Echo cancellation reconfigures the mic and speakers when it starts, and a call that is already running sometimes stays choppy afterwards, both ways, until you leave and rejoin. Otto warns at start when Teams or Slack is already in a call. While Otto runs, macOS also plays other apps about 8 dB quieter; that is the least ducking Apple's echo cancellation allows.
+
 ### Fallback: BlackHole
 
 If the process tap does not work (an older macOS, or a Teams build whose audio comes from a process the tap cannot see), route call audio through [BlackHole](https://github.com/ExistentialAudio/BlackHole) instead:

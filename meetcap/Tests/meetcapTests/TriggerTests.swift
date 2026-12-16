@@ -182,3 +182,20 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
         #expect(throws: MeetcapError.self) { try Config.load(from: url) }
     }
 }
+
+@Test func joinedCallWarningNamesTheApps() {
+    #expect(joinedCallWarning(inCall: []) == nil)
+    #expect(joinedCallWarning(inCall: ["Microsoft Teams"])?.hasPrefix("Microsoft Teams is already in a call.") == true)
+    #expect(joinedCallWarning(inCall: ["Microsoft Teams", "Slack"])?
+        .hasPrefix("Microsoft Teams and Slack are already in a call.") == true)
+}
+
+@Test func warningEventEncodesForTheWatcher() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("asks-\(UUID().uuidString).txt")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try EventWriter(url: url).write(TriggerEvent(.warning, text: "Slack is already in a call.", at: Date()))
+    let line = try String(contentsOf: url, encoding: .utf8)
+    let json = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    #expect(json["type"] as? String == "warning")
+    #expect(json["text"] as? String == "Slack is already in a call.")
+}
