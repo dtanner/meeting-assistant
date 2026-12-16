@@ -37,16 +37,18 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        fill(menu, with: Meeting.recent(limit: 10), folders: StartMeeting.folders(), recording: StartMeeting.isRecording())
+        let folders = StartMeeting.folders(), recording = StartMeeting.isRecording()
+        let recent = recording ? [] : RecentFolders.list(saved: (folders ?? []).map(\.path))
+        fill(menu, with: Meeting.recent(limit: 10), folders: folders, recent: recent, recording: recording)
     }
 
-    func fill(_ menu: NSMenu, with meetings: [Meeting], folders: [String]?, recording: Bool) {
+    func fill(_ menu: NSMenu, with meetings: [Meeting], folders: [SavedFolder]?, recent: [URL], recording: Bool) {
         menu.removeAllItems()
         if recording {
             // Without an action it is greyed out.
             menu.addItem(withTitle: "Recording a Meeting", action: nil, keyEquivalent: "")
         } else {
-            menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = startMenu(folders)
+            menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = startMenu(folders?.map(\.name), recent)
         }
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: meetings.isEmpty ? "No meeting summaries yet" : "Recent meetings"))
@@ -64,15 +66,24 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Quit", #selector(quit))
     }
 
-    private func startMenu(_ folders: [String]?) -> NSMenu {
+    private func startMenu(_ folders: [String]?, _ recent: [URL]) -> NSMenu {
         let menu = NSMenu()
         add(menu, "No Folder", #selector(startWithoutFolder))
         menu.addItem(.separator())
         for folder in folders ?? [] {
-            add(menu, folder, #selector(startInSavedFolder)).representedObject = folder
+            add(menu, folder, #selector(startInFolder)).representedObject = folder
         }
         if folders == nil { menu.addItem(withTitle: "The config file has an error", action: nil, keyEquivalent: "") }
         if folders != [] { menu.addItem(.separator()) }
+        if !recent.isEmpty {
+            menu.addItem(.sectionHeader(title: "Recent"))
+            for (folder, label) in zip(recent, RecentFolders.labels(recent, saved: folders ?? [])) {
+                let item = add(menu, label, #selector(startInFolder))
+                item.toolTip = folder.path
+                item.representedObject = folder.path
+            }
+            menu.addItem(.separator())
+        }
         add(menu, "Choose Folder…", #selector(chooseFolder))
         if let folders, !folders.isEmpty {
             let remove = NSMenu()
@@ -107,7 +118,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func startWithoutFolder() { start(in: nil) }
 
-    @objc private func startInSavedFolder(_ sender: NSMenuItem) {
+    @objc private func startInFolder(_ sender: NSMenuItem) {
         guard let folder = sender.representedObject as? String else { return }
         start(in: folder)
     }

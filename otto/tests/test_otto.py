@@ -226,6 +226,68 @@ class MeetTest(unittest.TestCase):
         self.assertIn(f"about the code in `{repo}`", command[command.index("--append-system-prompt") + 1])
         self.assertEqual(module.claude_env(self.dir)["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"], "1")
 
+    def test_a_meeting_about_a_folder_runs_claude_there(self):
+        module = self.load()
+        repo = self.dir.parent / "repo"
+        repo.mkdir()
+        config = {"userName": "Ana", "codeDirs": []}
+        meeting = {"purpose": "p", "model": "m", "codeDir": str(repo), "folderSession": "id-1"}
+
+        command = module.claude_command(self.dir, config, meeting)
+        self.assertEqual(command[command.index("--session-id") + 1], "id-1")
+        self.assertEqual(command[command.index("--permission-mode") + 1], "auto")
+        self.assertEqual(command[command.index("--model") + 1], "m")
+        at = command.index("--add-dir")
+        self.assertEqual(command[at + 1:at + 3], [str(self.dir), "--session-id"])  # not the repo
+        self.assertIn("This session runs in that folder", command[command.index("--append-system-prompt") + 1])
+        self.assertEqual(module.claude_cwd(self.dir, meeting, resume=False), str(repo))
+
+        # By its ID: --continue would open whichever session was last used in the repo.
+        for once in (False, True):
+            command = module.claude_command(self.dir, config, meeting, resume=True, once=once)
+            self.assertEqual(command[command.index("--resume") + 1], "id-1")
+            self.assertNotIn("--continue", command)
+            self.assertNotIn("--session-id", command)
+            self.assertEqual(module.claude_cwd(self.dir, meeting, resume=True, once=once), str(repo))
+
+        # The fallback for the summary needs nothing from the repo, which may be gone.
+        command = module.claude_command(self.dir, config, meeting, once=True)
+        self.assertNotIn("--session-id", command)
+        self.assertNotIn("This session runs in that folder", command[command.index("--append-system-prompt") + 1])
+        self.assertEqual(module.claude_cwd(self.dir, meeting, resume=False, once=True), self.dir)
+
+    def test_an_attached_session_goes_before_the_one_in_the_folder(self):
+        module = self.load()
+        meeting = {"purpose": "p", "model": "m", "codeDir": "/repo", "folderSession": "id-1",
+                   "session": {"id": "abc", "cwd": "/work"}}
+        command = module.claude_command(self.dir, {"userName": "Ana", "codeDirs": []}, meeting, resume=True)
+        self.assertIn("abc", command)
+        self.assertNotIn("id-1", command)
+        self.assertEqual(module.claude_cwd(self.dir, meeting, resume=True), "/work")
+
+    def test_start_remembers_the_session_in_the_folder(self):
+        module = self.ending(writes_on_call=1)
+        repo = Path(self.tmp.name).resolve() / "repo"
+        repo.mkdir()
+        claude = Path(self.tmp.name) / "bin/claude"
+        claude.write_text(f'#!/bin/sh\nprintf "%s\\n" "$PWD" "$OTTO_SESSION" "$@" > "{self.dir}/ran"\n')
+        module.ask_to_end = lambda: False
+        module.claude_env = lambda folder, token=None: dict(os.environ, OTTO_SESSION=token or "")
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.getsignal(signal.SIGHUP))
+        config = {"userName": "Dan", "codeDirs": []}
+        meeting = {"purpose": "p", "model": "m", "codeDir": str(repo)}
+        with contextlib.redirect_stdout(io.StringIO()), \
+                unittest.mock.patch.dict(os.environ, {"PATH": f"{claude.parent}:{os.environ['PATH']}"}):
+            module.run_claude(self.dir, config, meeting)
+            ran = (self.dir / "ran").read_text().splitlines()
+            saved = json.loads((self.dir / "meeting.json").read_text())
+            self.assertEqual(ran[:2], [str(repo), saved["folderSession"]])
+            self.assertEqual(ran[ran.index("--session-id") + 1], saved["folderSession"])
+            module.run_claude(self.dir, config, saved, resume=True)
+        ran = (self.dir / "ran").read_text().splitlines()
+        self.assertEqual(ran[0], str(repo))
+        self.assertEqual(ran[ran.index("--resume") + 1], saved["folderSession"])
+
     def test_chosen_folder(self):
         config = {"folders": [{"name": "Billing", "path": str(self.dir)}, {"name": "Gone", "path": "/no/such"}]}
 
