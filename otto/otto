@@ -560,7 +560,7 @@ def ask_to_end():
         return False
 
 
-def stop_capture(folder, config):
+def stop_capture(folder, config=None):
     (folder / ".stopping").touch()
     if subprocess.run([str(APP_SCRIPT), "stop", str(folder)]).returncode:
         die("capture did not stop")
@@ -568,7 +568,13 @@ def stop_capture(folder, config):
 
 
 def record_end(folder, config, when=None):
-    """Adds when the meeting ended and who took part to its meeting.json, for `otto list`. Fields already there stay."""
+    """Adds when the meeting ended and who took part to its meeting.json, for `otto list`. Fields already there stay.
+    Without a config, the user's name is left out rather than keep a meeting from stopping."""
+    if config is None:
+        try:
+            config = load_config()
+        except SystemExit:
+            config = {}
     path = folder / "meeting.json"
     try:
         meeting = json.loads(path.read_text())
@@ -917,7 +923,8 @@ def participants(folder, config):
     except (OSError, ValueError):
         speakers = {}
     listed = speakers.get("participants") if isinstance(speakers, dict) else None
-    names = [config["userName"], *[p for p in listed or [] if isinstance(p, str)], *speaker_names(folder).values()]
+    names = [config.get("userName") or "", *[p for p in listed or [] if isinstance(p, str)],
+             *speaker_names(folder).values()]
     found = []
     for name in (" ".join(n.split()) for n in names):
         same = [i for i, other in enumerate(found) if same_person(name, other)]
@@ -1632,8 +1639,7 @@ def cmd_stop(args):
     if not capture_running(folder) and (folder / ".stopping").exists() and summary.exists():
         die(f"already stopped; summary: {summary}")
     # Capture ends first, so the last words are in the transcript the summary is written from.
-    config = load_config()
-    stop_capture(folder, config)
+    stop_capture(folder)
     asks = folder / "asks.txt"
     if '"type":"stop"' not in complete_lines(asks)[0]:
         event = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "type": "stop"}
@@ -1647,7 +1653,7 @@ def cmd_stop(args):
     while time.time() < begun + args.timeout:
         if summary.exists() and summary.stat().st_size:
             print(f"summary: {summary}")
-            purge(config["retentionDays"])
+            purge(load_config()["retentionDays"])
             return
         # Its session may be busy as well as closed, and a second Claude must not write into one that is open.
         if not told and time.time() > begun + UNREAD and read_offset(folder / ".watch-offset") < asks.stat().st_size:
