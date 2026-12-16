@@ -83,7 +83,7 @@ Claude answers asks, keeps `notes.md`, and runs in Claude Code's auto mode: its 
 otto skill install
 ```
 
-This links the skill into `~/.claude/skills` and offers to add two things to `~/.claude/settings.json`: permission rules, so the session doesn't stop at a prompt during a meeting, and a `SessionEnd` hook, which tells you if you close the session while its meeting is still recording. Claude Code labels that message "failed"; nothing went wrong. To remove it all, delete `~/.claude/skills/otto`, the rules and the hook.
+This links `/otto` and [`/otto-recall`](#past-meetings) into `~/.claude/skills` and offers to add two things to `~/.claude/settings.json`: permission rules, so the session doesn't stop at a prompt during a meeting or a recap, and a `SessionEnd` hook, which tells you if you close the session while its meeting is still recording. Claude Code labels that message "failed"; nothing went wrong. To remove it all, delete `~/.claude/skills/otto` and `~/.claude/skills/otto-recall`, the rules and the hook.
 
 - `/otto` or `/otto purpose` starts recording, or joins the meeting already being recorded. The meeting files go to `~/Meetings` as usual, and the session stays in its own directory
 - One session at a time answers and writes the notes and summary: the last one attached. The one before can still answer questions about the transcript when you type them, and quitting it doesn't affect the meeting
@@ -132,9 +132,24 @@ The speech bubble in the menu bar lists the 10 most recent meetings that have a 
 
 Opening Otto from Applications starts the menu. If it is already running, that opens the menu on screen, which helps when a full menu bar hides the icon. Turn on **Start at Login** in it to keep it there. After an upgrade, quit it and open Otto again to get the new version. It runs separately from recording, so quitting it doesn't affect a meeting.
 
+## Past meetings
+
+`otto` answers questions about past meetings from their files, with no Claude call, so it is quick and gives the same answer every time. Each command takes `--since` and `--until` (`today`, `yesterday`, `monday`, `3d`, `12h`, `2w`, `2026-12-15`), `--with NAME`, `--folder` (a saved folder's name, a path, or the folder's own name) and `--json`, for other tools and skills.
+
+- `otto list --since monday --with Ted` lists meetings, one line each, starting with the folder name
+- `otto search backfill --since 2w` prints the lines that contain the words, from transcripts, summaries and notes, with the lines around them. `--in summary,notes` leaves transcripts out; `--regex` takes a pattern. It says which meetings' transcripts were already [purged](#what-is-kept)
+- `otto show billing-sync` prints a meeting's summary and its items. The meeting is any part of its folder name or title, or `last`. `otto show billing-sync --transcript --from 19:34 --to 19:40` prints part of its transcript
+- `otto items --open --mine --since 3d` lists decisions, action items and open questions across meetings, each with a short id. `--owner Ted` and `--kind action` narrow it. A meeting still being recorded is included, from its notes
+- `otto item a3f2c1 done` closes an item; `dropped`, `ticket JIRA-123` and `open` also work. Statuses are kept in `.otto/items.json` in the meetings folder, on this Mac only
+- `otto reindex` gives meetings from before version 0.7.0 an `items.json`, from the headings of their summary
+
+At the end of a meeting Claude writes `items.json` next to `summary.md`. `--mine` means the items whose owner is your `userName`; [`aliases`](#settings) in the config file tell it that "Teddy" is Ted. A first name already matches the full name.
+
+`/otto-recall`, installed by `otto skill install`, is a skill on top of these commands. Ask in any Claude Code session: "I had a meeting with Dan yesterday, what did I say I'd do?", or "/otto-recall recap since monday" for a recap page of the open items, grouped and with duplicates merged. The page is in `recaps` in the meetings folder and opens in the browser. To act on it, name the ids in the session: "make stories for a3f2c1 and b71c00". The skill only reads meetings; it never starts a recording.
+
 ## What is kept
 
-`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `notes.md` and `speakers.json` stay. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
+`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `items.json`, `notes.md` and `speakers.json` stay, so `otto search` finds only summaries and notes in older meetings. To search transcripts further back, raise `retentionDays`. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
 
 Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. With `/otto` they are part of the session you attached. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
 
@@ -145,6 +160,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | Key | Default | |
 |---|---|---|
 | `userName` | First name of the macOS account | Labels your lines in the transcript |
+| `aliases` | `{}` | Other names of the same people, for `--with`, `--mine` and `--owner`: `{"Ted": ["Teddy"]}` |
 | `wakePhrases` | `["Hey Otto"]` | Add the spelling you see in the transcript if yours is missed |
 | `hotkey` | `"ctrl+opt+o"` | Modifiers and a key joined by `+` |
 | `callApps` | Teams and Slack | Bundle IDs, helpers included |
@@ -190,6 +206,8 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 
 Speakers work: echo cancellation (Apple voice processing on the mic) removes whatever the Mac plays, the call included, from the mic signal before transcription, and keeps your voice when you talk over the call. `--no-echo-cancel` turns it off. As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
+
+Start Otto before joining the call. Echo cancellation reconfigures the mic and speakers when it starts, and a call that is already running sometimes stays choppy afterwards, both ways, until you leave and rejoin. Otto warns at start when Teams or Slack is already in a call. While Otto runs, macOS also plays other apps about 8 dB quieter; that is the least ducking Apple's echo cancellation allows.
 
 ### Fallback: BlackHole
 

@@ -10,6 +10,9 @@ struct Config: Codable, Equatable {
 
     /// Your name, as the speaker of the mic lines. Defaults to the first name of the macOS account.
     var userName = NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
+    /// Other names of the same people, for `otto list --with`, `otto items --mine` and `--owner` (used by `otto`):
+    /// `{"Ted": ["Ted Naleid", "Teddy"]}`. A first name already matches the full name.
+    var aliases: [String: [String]] = [:]
     var wakePhrases = ["Hey Otto"]
     /// Modifiers and a key joined by `+`: `ctrl+opt+o`, `cmd+shift+space`, `f13`.
     var hotkey = "ctrl+opt+o"
@@ -62,6 +65,7 @@ struct Config: Codable, Equatable {
         }
         let d = Config()
         userName = try value(.userName, d.userName)
+        aliases = try value(.aliases, d.aliases)
         wakePhrases = try value(.wakePhrases, d.wakePhrases)
         hotkey = try value(.hotkey, d.hotkey)
         callApps = try value(.callApps, d.callApps)

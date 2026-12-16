@@ -9,12 +9,28 @@
   otto folder remove NAME            forget it; the folder itself and its meetings stay
   otto attach ["purpose"]            make the Claude session this runs in the meeting's session, starting a meeting if
                                      there is none (used by the /otto skill)
-  otto skill install                 add the /otto skill to Claude Code
+  otto skill install                 add the /otto and /otto-recall skills to Claude Code
   otto resume                        reopen Claude for the running meeting
   otto stop [--timeout SECONDS]      stop capture, wait for the summary
   otto stop --no-wait                stop capture; the Claude session writes the summary
   otto status
   otto version                       also: otto --version
+
+Past meetings, with no Claude call (all take --since/--until TIME, --with NAME, --folder NAME_OR_PATH, --json;
+TIME is today, yesterday, monday, 3d, 12h, 2w, 2026-12-15 or 2026-12-15T09:30):
+  otto list                          which meetings
+  otto search WORDS [--in transcript,summary,notes] [--regex] [-C LINES]
+                                     lines that contain WORDS, with the lines around them
+  otto show MEETING [--transcript [--from 19:34] [--to 19:40]]
+                                     one meeting, or a slice of its transcript. MEETING is part of its folder name or
+                                     title, or `last`
+  otto items [--open] [--mine] [--owner NAME] [--kind action,decision,question] [--status done]
+                                     decisions, action items and open questions across meetings
+  otto item ID done | dropped | open | ticket KEY
+                                     close an item, so the next recap leaves it out
+  otto recap PLAN.json [--out FILE] [--no-open]
+                                     render the recap that the /otto-recall skill planned as an HTML page
+  otto reindex                       write items.json and the newer meeting.json fields for older meetings
 
 Quitting Claude while recording asks whether to end the meeting.
 
@@ -27,6 +43,8 @@ import argparse
 import datetime as dt
 import fcntl
 import functools
+import hashlib
+import html
 import json
 import os
 import plistlib
@@ -435,6 +453,7 @@ def session_rules(otto, meetings):
     return [
         f"Bash({otto} tail:*)", f"Bash({otto} name:*)", f"Bash({otto} watch)", f"Monitor({otto} watch)",
         f"Bash({otto} stop --no-wait)", f"Edit(/{meetings}/notes.md)", f"Edit(/{meetings}/summary.md)",
+        f"Edit(/{meetings}/items.json)",
     ]
 
 
@@ -541,10 +560,33 @@ def ask_to_end():
         return False
 
 
-def stop_capture(folder):
+def stop_capture(folder, config=None):
     (folder / ".stopping").touch()
     if subprocess.run([str(APP_SCRIPT), "stop", str(folder)]).returncode:
         die("capture did not stop")
+    record_end(folder, config)
+
+
+def record_end(folder, config, when=None):
+    """Adds when the meeting ended and who took part to its meeting.json, for `otto list`. Fields already there stay.
+    Without a config, the user's name is left out rather than keep a meeting from stopping."""
+    if config is None:
+        try:
+            config = load_config()
+        except SystemExit:
+            config = {}
+    path = folder / "meeting.json"
+    try:
+        meeting = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    added = {"ended": (when or dt.datetime.now().astimezone()).isoformat(timespec="seconds"),
+             "participants": participants(folder, config)}
+    if not isinstance(meeting, dict) or all(k in meeting for k in added):
+        return False
+    meeting.update({k: v for k, v in added.items() if k not in meeting})
+    write_atomic(path, json.dumps(meeting, indent=2, ensure_ascii=False) + "\n")
+    return True
 
 
 def has_summary(folder):
@@ -555,7 +597,7 @@ def has_summary(folder):
 def finish(folder, config, meeting):
     """Ends a meeting whose Claude session is gone: stops capture, then one more Claude run writes the summary."""
     if capture_running(folder):
-        stop_capture(folder)
+        stop_capture(folder, config)
     if has_summary(folder):
         return
     if not complete_lines(folder / "transcript.txt")[0].strip():
@@ -563,7 +605,7 @@ def finish(folder, config, meeting):
         return
     print("writing the summary...", flush=True)
     prompt = ("The meeting is over and nobody is here to answer. Don't start the monitor. Do now what the `stop` event asks "
-              f"for: run `otto tail --all` and write {folder}/summary.md.")
+              f"for: run `otto tail --all`, then write {folder}/items.json and {folder}/summary.md.")
     # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
     for resume in (True, False):
         if not Path(claude_cwd(folder, meeting, resume)).is_dir():
@@ -796,22 +838,727 @@ def cmd_left(args):
     sys.exit(2)  # Claude Code shows a hook's stderr to the user only with this code
 
 
+# --- past meetings: list, search, show, items. No Claude calls, so answers are quick and the same every time.
+
+KINDS = ("decision", "action", "question")
+STATES = ("open", "done", "dropped", "ticket")
+SOURCES = ("transcript", "summary", "notes")
+FOLDER_NAME = re.compile(r"^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)-")
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def moment(text, end=False):
+    """A time given to --since or --until: now, today, yesterday, a weekday (the last one, today included), 30m, 12h,
+    3d, 2w, a date, or a date and time. A day given to --until counts up to its end."""
+    now = dt.datetime.now().replace(microsecond=0)
+    word = text.strip().lower()
+    midnight = dt.datetime.combine(now.date(), dt.time())
+    weekday = [i for i, name in enumerate(WEEKDAYS) if len(word) >= 3 and name.startswith(word)]
+    if word == "now":
+        return now
+    if word == "today":
+        day = midnight
+    elif word == "yesterday":
+        day = midnight - dt.timedelta(days=1)
+    elif weekday:
+        day = midnight - dt.timedelta(days=(now.weekday() - weekday[0]) % 7)
+    elif m := re.fullmatch(r"(\d+(?:\.\d+)?) ?(m|min|h|d|w)", word):
+        unit = {"m": "minutes", "min": "minutes", "h": "hours", "d": "days", "w": "weeks"}[m[2]]
+        return now - dt.timedelta(**{unit: float(m[1])})
+    else:
+        try:
+            parsed = local(dt.datetime.fromisoformat(text.strip()))
+        except ValueError:
+            die(f"can't read the time \"{text}\"; try today, yesterday, monday, 3d, 12h or 2026-12-15")
+        if len(text.strip()) > 10:
+            return parsed
+        day = parsed
+    return day + dt.timedelta(days=1) if end else day
+
+
+def local(at):
+    return at.astimezone().replace(tzinfo=None) if at.tzinfo else at
+
+
+def parse_time(text):
+    try:
+        return local(dt.datetime.fromisoformat(text)) if isinstance(text, str) else None
+    except ValueError:
+        return None
+
+
+def iso(at):
+    return at.isoformat(timespec="minutes") if at else None
+
+
+def read_text(path):
+    try:
+        return path.read_text(errors="replace")
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return ""
+
+
+def meeting_folders():
+    """The folders `otto start` made, oldest first."""
+    return sorted((m.parent for m in root().glob("*/meeting.json") if FOLDER_NAME.match(m.parent.name)),
+                  key=lambda f: f.name)
+
+
+def summary_title(text):
+    """The `# ` heading a summary starts with."""
+    first = next((line for line in text.splitlines() if line.strip()), "")
+    return (first[2:].strip() or None) if first.startswith("# ") else None
+
+
+def same_person(a, b):
+    """"Ted" is "Ted Naleid": a name is the same person as a longer one that starts with it."""
+    a, b = " ".join(a.lower().split()), " ".join(b.lower().split())
+    return a == b or a.startswith(b + " ") or b.startswith(a + " ")
+
+
+def participants(folder, config):
+    """The user, then the names the call window showed and the names of the speakers."""
+    try:
+        speakers = json.loads((folder / "speakers.json").read_text())
+    except (OSError, ValueError):
+        speakers = {}
+    listed = speakers.get("participants") if isinstance(speakers, dict) else None
+    names = [config.get("userName") or "", *[p for p in listed or [] if isinstance(p, str)],
+             *speaker_names(folder).values()]
+    found = []
+    for name in (" ".join(n.split()) for n in names):
+        same = [i for i, other in enumerate(found) if same_person(name, other)]
+        if not same:
+            found.append(name)
+        elif len(name) > len(found[same[0]]):
+            found[same[0]] = name
+    return [n for n in found if n]
+
+
+def last_write(folder):
+    """When a meeting that has no end in its meeting.json ended, as near as the files tell."""
+    for names in (["transcript.txt"], ["notes.md", "summary.md"]):
+        times = [(folder / n).stat().st_mtime for n in names if (folder / n).is_file()]
+        if times:
+            return dt.datetime.fromtimestamp(max(times)).replace(microsecond=0)
+    return None
+
+
+def describe(folder, config):
+    """What `otto list` says about a meeting. Meetings from before version 0.7.0 have fewer fields in their meeting.json,
+    so the rest comes from the folder name and the files."""
+    try:
+        meeting = json.loads((folder / "meeting.json").read_text())
+    except (OSError, ValueError):
+        meeting = {}
+    meeting = meeting if isinstance(meeting, dict) else {}
+    summary, notes = read_text(folder / "summary.md"), read_text(folder / "notes.md")
+    started = parse_time(meeting.get("started")) or dt.datetime(*map(int, FOLDER_NAME.match(folder.name).groups()))
+    recording = capture_running(folder)
+    ended = None if recording else parse_time(meeting.get("ended")) or last_write(folder)
+    purpose = meeting.get("purpose") or folder.name[16:]
+    people = meeting.get("participants")
+    return {
+        "id": folder.name, "path": str(folder), "title": summary_title(summary) or purpose, "purpose": purpose,
+        "started": iso(started), "ended": iso(ended), "recording": recording,
+        "participants": people if isinstance(people, list) else participants(folder, config),
+        "folder": meeting.get("codeDir"), "summary": bool(summary.strip()), "notes": bool(notes.strip()),
+        "transcript": (folder / "transcript.txt").is_file(),
+    }
+
+
+def alias_names(name, config):
+    """A name and the other names the config's `aliases` give the same person, in lower case."""
+    names = {" ".join(name.lower().split())}
+    for key, others in (config.get("aliases") or {}).items():
+        group = {" ".join(n.lower().split()) for n in [key, *others]}
+        if any(same_person(n, g) for n in names for g in group):
+            names |= group
+    return names
+
+
+def is_person(text, names):
+    """Whether `text`, a name or a list of names ("Dan and Ted"), names one of `names`."""
+    parts = re.split(r",|&|/|\+|\band\b", text or "", flags=re.I)
+    return any(part.strip() and same_person(part, n) for part in parts for n in names)
+
+
+def folder_matches(code, wanted, config):
+    """Whether a meeting's code folder is `wanted`: a saved folder's name, a path, or the folder's own name."""
+    if not code:
+        return False
+    saved = {f["name"].lower(): f["path"] for f in config.get("folders") or []}
+    if wanted.lower() in saved:
+        target = Path(saved[wanted.lower()]).expanduser()
+    elif "/" in wanted or wanted.startswith("~"):
+        target = Path(wanted).expanduser()
+    else:
+        return Path(code).name.lower() == wanted.lower()
+    return Path(code).expanduser().resolve() == target.resolve()
+
+
+def chosen_meetings(args, config):
+    """(folder, description) of each meeting that ran in the time asked for, with the people and folder asked for."""
+    since = moment(args.since) if args.since else None
+    until = moment(args.until, end=True) if args.until else None
+    wanted = [alias_names(w, config) for w in args.with_ or []]
+    chosen = []
+    for folder in meeting_folders():
+        info = describe(folder, config)
+        started = dt.datetime.fromisoformat(info["started"])
+        # One that began just before `since` counts if it ran past it. An old meeting's end is a guess from its files,
+        # which may have been written to much later, so no meeting counts as longer than 12 hours.
+        ended = dt.datetime.fromisoformat(info["ended"]) if info["ended"] else dt.datetime.now()
+        if (until and started >= until) or (since and min(max(started, ended), started + dt.timedelta(hours=12)) < since):
+            continue
+        if any(not any(same_person(p, n) for p in info["participants"] for n in names) for names in wanted):
+            continue
+        if args.folder and not folder_matches(info["folder"], args.folder, config):
+            continue
+        chosen.append((folder, info))
+    return chosen
+
+
+def print_json(value):
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def heading(info):
+    """One line per meeting: its folder name, length, title, people and code folder."""
+    if info["recording"]:
+        length = "recording"
+    elif info["ended"]:
+        minutes = (dt.datetime.fromisoformat(info["ended"]) - dt.datetime.fromisoformat(info["started"])).total_seconds() / 60
+        length = f"{max(minutes, 0):.0f} min"
+    else:
+        length = "?"
+    extra = [", ".join(info["participants"])]
+    if info["folder"]:
+        extra.append(Path(info["folder"]).name)
+    if not info["summary"] and not info["recording"]:
+        extra.append("no summary")
+    return f"{info['id']}  {length}  {info['title']}  ({'; '.join(e for e in extra if e)})"
+
+
+def cmd_list(args):
+    config = load_config()
+    chosen = [info for _, info in chosen_meetings(args, config)]
+    if args.json:
+        print_json({"meetingsDir": str(root()), "meetings": chosen})
+    else:
+        print("\n".join(heading(info) for info in chosen) or "(no meetings)")
+
+
+# --- search
+
+def blocks(lines, pattern, context):
+    """Runs of lines around the lines that match, joined where they overlap, like grep -C."""
+    found = []
+    for i, line in enumerate(lines):
+        if not pattern.search(line):
+            continue
+        low, high = max(0, i - context), min(len(lines), i + context + 1)
+        if found and low <= found[-1]["high"]:
+            found[-1]["high"] = high
+            found[-1]["hits"].append(i)
+        else:
+            found.append({"low": low, "high": high, "hits": [i]})
+    return found
+
+
+def section_of(lines, at):
+    """The heading a line of Markdown is under."""
+    return next((lines[i].lstrip("#").strip() for i in range(at, -1, -1) if lines[i].startswith("#")), None)
+
+
+def cmd_search(args):
+    config = load_config()
+    sources = [s.strip() for part in args.in_ or ["transcript,summary,notes"] for s in part.split(",") if s.strip()]
+    if unknown := set(sources) - set(SOURCES):
+        die(f"--in takes {', '.join(SOURCES)}, not {', '.join(sorted(unknown))}")
+    words = " ".join(args.words)
+    try:
+        pattern = re.compile(words if args.regex else re.escape(words), re.I)
+    except re.error as error:
+        die(f"bad --regex: {error}")
+    hits, purged = [], []
+    for folder, info in chosen_meetings(args, config):
+        texts = []
+        if "transcript" in sources:
+            if info["transcript"]:
+                rows = parse(complete_lines(folder / "transcript.txt")[0], first_day(folder))
+                texts.append(("transcript", render(rows, speaker_names(folder))))
+            elif not info["recording"]:
+                purged.append(info["id"])
+        texts += [(s, read_text(folder / f"{s}.md").splitlines()) for s in ("summary", "notes") if s in sources]
+        for source, lines in texts:
+            for block in blocks(lines, pattern, args.context):
+                first = lines[block["hits"][0]]
+                hits.append({
+                    "meeting": info["id"], "title": info["title"], "source": source,
+                    "time": first[1:9] if source == "transcript" else None,
+                    "section": section_of(lines, block["hits"][0]) if source != "transcript" else None,
+                    "lines": [{"line": i + 1, "text": lines[i], "match": i in block["hits"]}
+                              for i in range(block["low"], block["high"])],
+                })
+    shown = hits[:args.max]
+    if args.json:
+        print_json({"meetingsDir": str(root()), "hits": shown, "more": len(hits) - len(shown), "transcriptPurged": purged})
+        return
+    meeting = None
+    for hit in shown:
+        if hit["meeting"] != meeting:
+            meeting = hit["meeting"]
+            print(f"\n== {meeting}  {hit['title']}")
+        where = hit["time"] or (f"under \"{hit['section']}\"" if hit["section"] else "")
+        print(f"{hit['source']} {where}".rstrip())
+        print("\n".join(f"{'>' if line['match'] else ' '} {line['text']}" for line in hit["lines"]))
+    if not shown:
+        print("(no matches)")
+    if len(hits) > len(shown):
+        print(f"\n{len(hits) - len(shown)} more matches; narrow it with --since, --with, --folder or --in")
+    if purged:
+        print(f"\ntranscript purged, searched summary and notes only: {', '.join(purged)}")
+
+
+# --- show
+
+def find_meeting(ref, config):
+    """A meeting by `last`, its path, its folder name, or a part of its folder name or title that only it has."""
+    if ref in ("last", "current"):
+        return current()
+    folders = meeting_folders()
+    path = Path(ref).expanduser()
+    if "/" in ref and (path / "meeting.json").is_file():
+        return path
+    if exact := [f for f in folders if f.name == ref]:
+        return exact[0]
+    found = [f for f in folders if ref.lower() in f.name.lower()]
+    if not found:
+        found = [f for f in folders if ref.lower() in describe(f, config)["title"].lower()]
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        die(f"no meeting matches \"{ref}\"; `otto list` shows them")
+    die(f"\"{ref}\" matches {len(found)} meetings: {', '.join(f.name for f in found[-10:])}")
+
+
+def clock(text, folder, started, end):
+    """A transcript time given as HH:MM or HH:MM:SS, on the day of the meeting it falls in."""
+    try:
+        at = dt.time.fromisoformat(text if text.count(":") == 2 else f"{text}:{'59' if end else '00'}")
+    except ValueError:
+        die(f"expected a time like 19:34, got \"{text}\"")
+    when = dt.datetime.combine(first_day(folder), at)
+    return when + dt.timedelta(days=1) if when < started - dt.timedelta(minutes=1) else when
+
+
+def cmd_show(args):
+    config = load_config()
+    folder = find_meeting(args.meeting, config)
+    info = describe(folder, config)
+    if args.transcript:
+        if not info["transcript"]:
+            die(f"the transcript of {info['id']} was purged; `otto show {info['id']}` has its summary")
+        rows = parse(complete_lines(folder / "transcript.txt")[0], first_day(folder))
+        started = dt.datetime.fromisoformat(info["started"])
+        if args.from_:
+            rows = [r for r in rows if r[0] >= clock(args.from_, folder, started, False)]
+        if args.to:
+            rows = [r for r in rows if r[0] <= clock(args.to, folder, started, True)]
+        lines = render(rows, speaker_names(folder))
+        if args.json:
+            print_json({**info, "lines": lines})
+        else:
+            print("\n".join(lines) or "(no lines)")
+        return
+    statuses = load_statuses()
+    items = meeting_items(folder, info, statuses)
+    summary, notes = read_text(folder / "summary.md"), read_text(folder / "notes.md")
+    if args.json:
+        print_json({**info, "summary.md": summary or None, "notes.md": notes or None, "items": items})
+        return
+    print(heading(info))
+    print(info["path"])
+    if not info["transcript"] and not info["recording"]:
+        print("transcript purged")
+    if summary.strip():
+        print(f"\n{summary.strip()}")
+    elif notes.strip():
+        print(f"\nnotes.md ({'in progress' if info['recording'] else 'no summary was written'}):\n{notes.strip()}")
+    if items:
+        print("\nItems:")
+        print("\n".join(item_line(item) for item in items))
+
+
+# --- items: decisions, action items and open questions
+
+def status_file():
+    """Item status lives outside the meeting folders, so they stay as the meeting left them and it survives a purge."""
+    return root() / ".otto/items.json"
+
+
+def load_statuses():
+    path = status_file()
+    try:
+        saved = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError as error:
+        die(f"{path} is not valid JSON: {error}")
+    items = saved.get("items") if isinstance(saved, dict) else None
+    return items if isinstance(items, dict) else {}
+
+
+def save_status(item, state, ticket):
+    path = status_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.parent / ".items-lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        items = load_statuses()
+        items[item["id"]] = {"status": state, "ticket": ticket, "changed": dt.datetime.now().astimezone().isoformat(
+            timespec="seconds"), "meeting": item["meeting"], "kind": item["kind"], "text": item["text"]}
+        write_atomic(path, json.dumps({"items": items}, indent=2, ensure_ascii=False) + "\n")
+
+
+def item_id(meeting, kind, text):
+    """Short and stable: the same item in the same meeting keeps its id when items.json is written again."""
+    words = " ".join(re.findall(r"\w+", text.lower()))
+    return hashlib.sha1(f"{meeting}\n{kind}\n{words}".encode()).hexdigest()[:6]
+
+
+def optional(value):
+    text = " ".join(str(value).split()) if value is not None else ""
+    return None if text.lower() in ("", "null", "none", "nobody", "unassigned", "tbd", "?") else text
+
+
+def read_items_file(folder):
+    """The items in items.json, which Claude writes at the end of a meeting. None if there is none or it can't be read,
+    so that summary.md stands in."""
+    path = folder / "items.json"
+    try:
+        saved = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        print(f"otto: {path} can't be read ({error}); using summary.md", file=sys.stderr)
+        return None
+    listed = saved.get("items") if isinstance(saved, dict) else saved
+    if not isinstance(listed, list):
+        print(f"otto: {path} has no items list; using summary.md", file=sys.stderr)
+        return None
+    items = []
+    for entry in listed:
+        if not isinstance(entry, dict):
+            continue
+        kind = str(entry.get("kind", "")).lower().rstrip("s")
+        text = optional(entry.get("text"))
+        if kind in KINDS and text:
+            items.append({"kind": kind, "text": text, "owner": optional(entry.get("owner")),
+                          "due": optional(entry.get("due")), "at": optional(entry.get("at"))})
+    return items
+
+
+HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.+?)[\s#]*$")
+BULLET = re.compile(r"^(\s*)(?:[-*+•]|\d+[.)])\s+(?:\[([ xX])\]\s*)?(.+)$")
+NAME = r"[A-Z][\w'.-]*(?: [A-Z][\w'.-]*){0,2}"
+NAMES = rf"{NAME}(?:(?:, | and | & | ?/ ?){NAME})*"
+
+
+def section_kind(title):
+    title = title.lower()
+    if "decision" in title or "decided" in title:
+        return "decision"
+    if "question" in title:
+        return "question"
+    if re.search(r"\baction|\bto-?dos?\b|next steps|follow[- ]?ups?|\btasks?\b", title):
+        return "action"
+    return None
+
+
+def parse_items(text):
+    """The items under the Decisions, Action items and Open questions headings of summary.md or notes.md, for meetings
+    without an items.json. Owners come from `**Priya:** ...`, `Priya: ...`, `... (Priya)` or `owner: Priya`."""
+    found, kind, item, indent = [], None, None, 0
+    for line in text.splitlines():
+        if h := HEADING.match(line):
+            kind, item = section_kind(h[1]), None
+        elif not kind or not line.strip():
+            continue
+        elif (b := BULLET.match(line)) and (item is None or len(b[1].expandtabs(4)) <= indent):
+            item, indent = {"kind": kind, "text": b[3], "done": b[2] in ("x", "X")}, len(b[1].expandtabs(4))
+            found.append(item)
+        elif item and (line[:1].isspace() or b):
+            item["text"] += " " + (b[3] if b else line.strip())  # a nested bullet or a wrapped line
+        else:
+            item = None  # a paragraph after the list
+    return [i for i in map(item_from_markdown, found) if i]
+
+
+def item_from_markdown(found):
+    text, owner = found["text"].strip(), None
+    if found["kind"] == "action":
+        if m := (re.match(rf"^\*\*({NAMES})\s*:?\*\*\s*:?\s+(.+)$", text) or re.match(rf"^({NAMES}):\s+(.+)$", text)):
+            owner, text = m[1], m[2]
+        elif m := (re.search(rf"\s*[(\[](?:owner:\s*)?({NAMES})[)\]]\.?$", text)
+                   or re.search(rf"\s+[—–]\s+(?:owner:\s*)?({NAMES})\.?$", text)):
+            owner, text = m[1], text[:m.start()]
+        elif m := re.search(rf"\b[Oo]wner:\s*({NAMES})", text):
+            owner = m[1]
+    text = " ".join(re.sub(r"\*\*|__", "", text).split())
+    if not text or re.match(r"^\W*(none|nothing|n/?a)\b", text, re.I):
+        return None
+    due = re.search(r"\b(?:due|by) (\d{4}-\d\d-\d\d)\b", text)
+    item = {"kind": found["kind"], "text": text, "owner": optional(owner), "due": due and due[1], "at": None}
+    return {**item, "status": "done"} if found["done"] else item
+
+
+def meeting_items(folder, info, statuses):
+    """A meeting's items with their ids and status: from items.json, else summary.md, else, for a meeting still being
+    recorded or one that never got a summary, notes.md."""
+    items, source = read_items_file(folder), "items.json"
+    if items is None:
+        source = next((n for n in ("summary.md", "notes.md") if read_text(folder / n).strip()), None)
+        items = parse_items(read_text(folder / source)) if source else []
+    found, transcript = {}, folder / "transcript.txt"
+    for item in items:
+        key = item_id(folder.name, item["kind"], item["text"])
+        saved = statuses.get(key) or {}
+        found.setdefault(key, {
+            "id": key, **{k: item[k] for k in ("kind", "text", "owner", "due", "at")},
+            "status": saved.get("status") or item.get("status") or "open", "ticket": saved.get("ticket"),
+            "meeting": info["id"], "meetingTitle": info["title"], "meetingStarted": info["started"],
+            "inProgress": info["recording"], "source": source,
+            "summary": str(folder / source) if source in ("summary.md", "notes.md") else str(folder / "summary.md"),
+            "transcript": str(transcript) if info["transcript"] else None,
+        })
+    return list(found.values())
+
+
+def item_kinds(values):
+    kinds = [k.strip().lower().rstrip("s") for v in values or [] for k in v.split(",") if k.strip()]
+    if unknown := set(kinds) - set(KINDS):
+        die(f"--kind takes {', '.join(KINDS)}, not {', '.join(sorted(unknown))}")
+    return kinds
+
+
+def select_items(items, config, kinds=(), mine=False, owner=None, open_only=False, states=()):
+    me = alias_names(config["userName"], config)
+    owners = alias_names(owner, config) if owner else None
+    return [i for i in items if (not kinds or i["kind"] in kinds) and (not mine or is_person(i["owner"], me))
+            and (not owners or is_person(i["owner"], owners)) and (not open_only or i["status"] == "open")
+            and (not states or i["status"] in states)]
+
+
+def item_line(item):
+    extra = [f"due {item['due']}"] if item["due"] else []
+    if item["status"] != "open":
+        extra.append(item["status"] + (f" {item['ticket']}" if item["ticket"] else ""))
+    owner = item["owner"] or ("no owner" if item["kind"] == "action" else "")
+    return f"  {item['id']}  {item['kind']:<8}  {owner:<14}  {item['text']}" + (f"  [{'; '.join(extra)}]" if extra else "")
+
+
+def cmd_items(args):
+    config = load_config()
+    statuses = load_statuses()
+    shown = []
+    for folder, info in chosen_meetings(args, config):
+        items = select_items(meeting_items(folder, info, statuses), config, item_kinds(args.kind), args.mine, args.owner,
+                             args.open, args.status or ())
+        shown.append((info, items))
+    if args.json:
+        print_json({"meetingsDir": str(root()), "items": [i for _, items in shown for i in items]})
+        return
+    for info, items in shown:
+        if items:
+            note = f"  (in progress, from {items[0]['source']})" if info["recording"] else ""
+            print(f"{info['id']}  {info['title']}{note}")
+            print("\n".join(item_line(i) for i in items))
+    if not any(items for _, items in shown):
+        print("(no items)")
+
+
+def all_items(config, statuses):
+    return [i for f in meeting_folders() for i in meeting_items(f, describe(f, config), statuses)]
+
+
+def cmd_item(args):
+    config = load_config()
+    ticket = " ".join(args.ticket).strip() or None
+    if (args.status == "ticket") != bool(ticket):
+        die("give the ticket's key after `ticket`, and only there: otto item ID ticket JIRA-123")
+    wanted = args.id.lower()
+    if len(wanted) < 4:
+        die("give at least 4 characters of the item's id")
+    found = {i["id"]: i for i in all_items(config, load_statuses()) if i["id"].startswith(wanted)}
+    if not found:
+        die(f"no item {args.id}; `otto items` lists them")
+    if len(found) > 1:
+        die(f"{args.id} could be {', '.join(found)}; give more of the id")
+    item = next(iter(found.values()))
+    save_status(item, args.status, ticket)
+    print(f"{item['id']} {args.status}{f' {ticket}' if ticket else ''}: {item['text']}")
+
+
+def cmd_reindex(args):
+    """Older meetings get an items.json from their summary.md headings and the meeting.json fields of version 0.7.0."""
+    config, changed = load_config(), 0
+    for folder in meeting_folders():
+        if capture_running(folder):
+            continue
+        did = []
+        summary = read_text(folder / "summary.md")
+        if summary.strip() and not (folder / "items.json").exists():
+            items = [{k: i[k] for k in ("kind", "text", "owner", "due", "at")} for i in parse_items(summary)]
+            write_atomic(folder / "items.json", json.dumps({"source": "summary.md", "items": items}, indent=2,
+                                                           ensure_ascii=False) + "\n")
+            did.append(f"items.json ({len(items)} items)")
+        meeting = json.loads(read_text(folder / "meeting.json") or "{}")
+        if isinstance(meeting, dict) and "started" not in meeting:
+            started = dt.datetime(*map(int, FOLDER_NAME.match(folder.name).groups())).astimezone()
+            write_atomic(folder / "meeting.json", json.dumps({**meeting, "started": started.isoformat(timespec="seconds")},
+                                                             indent=2, ensure_ascii=False) + "\n")
+            did.append("start")
+        ended = last_write(folder)
+        if ended and record_end(folder, config, ended.astimezone()):
+            did.append("end and participants")
+        if did:
+            changed += 1
+            print(f"{folder.name}: {', '.join(did)}")
+    print(f"{changed} meetings updated")
+
+
+# --- recap: the page the /otto-recall skill plans
+
+RECAP_STYLE = """
+:root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --bg: #fff; --chip: #f2f2f5;
+        --warn: #b25000; --link: #0b63ce; }
+@media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --bg: #1c1c1e;
+        --chip: #2c2c2e; --warn: #ff9f43; --link: #6cb4ff; } }
+body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--fg); background: var(--bg);
+       max-width: 860px; margin: 2.5em auto; padding: 0 1.5em; }
+h1 { font-size: 1.6em; margin: 0 0 .2em; } h2 { font-size: 1.15em; margin: 2em 0 .5em; }
+.muted, .meta { color: var(--muted); } .meta { font-size: .85em; }
+ul { list-style: none; padding: 0; margin: 0; } li { padding: .6em 0; border-top: 1px solid var(--line); }
+.id { font: .85em ui-monospace, Menlo, monospace; color: var(--muted); margin-right: .5em; user-select: all; }
+.chip { font-size: .75em; padding: .1em .5em; border-radius: 1em; background: var(--chip); margin-right: .4em; }
+.warn { color: var(--warn); } .closed { opacity: .6; } .closed .text { text-decoration: line-through; }
+.note { font-size: .9em; margin-top: .2em; } a { color: var(--link); text-decoration: none; }
+footer { margin: 3em 0; font-size: .85em; color: var(--muted); }
+"""
+
+
+def recap_item(entry, items, issues):
+    ids = entry.get("ids") or ([entry["id"]] if entry.get("id") else [])
+    found = [items[i] for i in ids if i in items]
+    issues += [i for i in ids if i not in items]
+    if not found:
+        return ""
+    first, esc = found[0], html.escape
+    owners = list(dict.fromkeys(i["owner"] for i in found if i["owner"]))
+    dues = sorted(i["due"] for i in found if i["due"])
+    states = {i["status"] for i in found}
+    chips = [f'<span class="chip">{esc(first["kind"])}</span>']
+    if owners:
+        chips.append(f'<span class="chip">{esc(", ".join(owners))}</span>')
+    elif first["kind"] == "action":
+        chips.append('<span class="chip warn">no owner</span>')
+    if dues:
+        chips.append(f'<span class="chip">due {esc(dues[0])}</span>')
+    if any(i["inProgress"] for i in found):
+        chips.append('<span class="chip">meeting in progress</span>')
+    for i in found:
+        if i["status"] != "open":
+            chips.append(f'<span class="chip">{esc(i["status"])}{" " + esc(i["ticket"]) if i["ticket"] else ""}</span>')
+    where = []
+    for i in found:
+        start = dt.datetime.fromisoformat(i["meetingStarted"])
+        link = f'<a href="{esc(Path(i["summary"]).as_uri())}">{esc(i["meetingTitle"])}</a>, {start:%a %b %-d}'
+        if i["at"]:
+            at = esc(i["at"][:5])
+            link += f', <a href="{esc(Path(i["transcript"]).as_uri())}">{at}</a>' if i["transcript"] else f", {at}"
+        where.append(link)
+    raised = f"raised in {len(found)} meetings: " if len({i['meeting'] for i in found}) > 1 else ""
+    note = f'<div class="note">{esc(entry["note"])}</div>' if entry.get("note") else ""
+    return (f'<li class="{"closed" if "open" not in states else ""}">'
+            f'<span class="id">{" ".join(esc(i["id"]) for i in found)}</span>{"".join(chips)}'
+            f'<div class="text">{esc(entry.get("text") or first["text"])}</div>{note}'
+            f'<div class="meta">{raised}{"; ".join(where)}</div></li>')
+
+
+def cmd_recap(args):
+    config = load_config()
+    path = Path(args.plan).expanduser()
+    try:
+        plan = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        die(f"can't read the plan {path}: {error}")
+    if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
+        die("the plan needs a \"groups\" list")
+    want = plan.get("filters") if isinstance(plan.get("filters"), dict) else {}
+    filters = argparse.Namespace(since=want.get("since"), until=want.get("until"), with_=want.get("with") or [],
+                                 folder=want.get("folder"))
+    statuses = load_statuses()
+    items = {i["id"]: i for i in all_items(config, statuses)}
+    chosen = {info["id"] for _, info in chosen_meetings(filters, config)}
+    wanted = select_items([i for i in items.values() if i["meeting"] in chosen], config, item_kinds(want.get("kind")),
+                          bool(want.get("mine")), want.get("owner"), open_only=want.get("open", True) is not False)
+    esc, issues, body = html.escape, [], []
+    placed = set()
+    for group in plan["groups"]:
+        if not isinstance(group, dict):
+            continue
+        entries = [e for e in group.get("items") or [] if isinstance(e, dict)]
+        rows = "".join(recap_item(e, items, issues) for e in entries)
+        placed |= {i for e in entries for i in e.get("ids") or [e.get("id")]}
+        if rows:
+            note = f'<p class="muted">{esc(group["note"])}</p>' if group.get("note") else ""
+            body.append(f'<h2>{esc(group.get("heading") or "")}</h2>{note}<ul>{rows}</ul>')
+    left = [i for i in wanted if i["id"] not in placed]
+    if left:
+        rows = "".join(recap_item({"ids": [i["id"]]}, items, issues) for i in left)
+        body.append(f'<h2>Not in a group above</h2><ul>{rows}</ul>')
+    if issues:
+        print(f"otto: no items with the ids {', '.join(issues)}", file=sys.stderr)
+    title = plan.get("title") or "Meeting recap"
+    span = " to ".join(str(want[k]) for k in ("since", "until") if want.get(k))
+    intro = f'<p>{esc(plan["intro"])}</p>' if plan.get("intro") else ""
+    page = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{esc(title)}</title>'
+            f'<style>{RECAP_STYLE}</style></head><body><h1>{esc(title)}</h1>'
+            f'<p class="meta">{esc(span + " · " if span else "")}{len(chosen)} meetings · made '
+            f'{dt.datetime.now():%Y-%m-%d %H:%M}</p>{intro}{"".join(body) or "<p>Nothing open.</p>"}'
+            '<footer>To act on items, name their ids in Claude: "make stories for a3f2c1 and b71c00", '
+            '"mark a3f2c1 done". In a terminal: <code>otto item ID done | dropped | ticket KEY</code></footer>'
+            '</body></html>\n')
+    out = Path(args.out).expanduser() if args.out else path.with_suffix(".html")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(out, page)
+    print(out)
+    if not args.no_open:
+        subprocess.run(["open", str(out)])
+
+
 # --- the /otto skill
+
+SKILLS = {"otto": "skill", "otto-recall": "recall-skill"}  # skill name: its folder next to this file
+
 
 def cmd_skill(args):
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    link, skill = claude / "skills/otto", HERE / "skill"
-    if link.is_symlink():
-        # Only a link this command made: to the skill of another copy of Otto, which may be gone.
-        if Path(os.readlink(link)).parts[-2:] != ("otto", "skill"):
-            die(f"{link} links to something else; move it away first")
-        link.unlink()
-    elif link.exists():
-        die(f"{link} exists already; move it away first")
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(skill)
-    print(f"installed /otto: {link} -> {skill}")
-    offer_settings((claude / "settings.json").resolve(), link)
+    links = {name: claude / "skills" / name for name in SKILLS}
+    for name, link in links.items():
+        if link.is_symlink():
+            # Only a link this command made: to the skill of another copy of Otto, which may be gone.
+            if Path(os.readlink(link)).parts[-2:] != ("otto", SKILLS[name]):
+                die(f"{link} links to something else; move it away first")
+        elif link.exists():
+            die(f"{link} exists already; move it away first")
+    for name, link in links.items():
+        link.unlink(missing_ok=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(HERE / SKILLS[name])
+        print(f"installed /{name}: {link} -> {HERE / SKILLS[name]}")
+    offer_settings((claude / "settings.json").resolve(), links["otto"])
 
 
 def offer_settings(path, link):
@@ -821,7 +1568,8 @@ def offer_settings(path, link):
     run = shlex.quote(str(link / "otto"))
     hook = f"[ ! -x {run} ] || {run} left"
     # Claude reads a file before it edits it, and the meetings are outside the session's own directory.
-    rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)"]
+    rules = [*session_rules(otto_command(), f"{root()}/*"), f"Read(/{root()}/*/notes.md)",
+             f"Edit(/{root()}/recaps/*)"]  # the plans of /otto-recall
 
     def read():
         try:
@@ -840,7 +1588,7 @@ def offer_settings(path, link):
         return
     print("\nThese settings apply to all your Claude Code sessions.")
     if missing:
-        print("\nAllow rules, without which a session in manual mode may stop at a permission prompt during a meeting:\n")
+        print("\nAllow rules, without which a session in manual mode may stop at a permission prompt during a meeting or a recap:\n")
         print("\n".join(f"  {r}" for r in missing))
     if not hooked:
         print("\nA SessionEnd hook, which says so if you close the session of a meeting that is still recording:\n")
@@ -867,7 +1615,8 @@ def new_meeting(args, config, code, purpose):
         folder.mkdir(mode=0o700)
     except FileExistsError:
         die(f"{folder} exists already")
-    meeting = {"purpose": purpose, "model": args.model or config["defaultModel"]}
+    meeting = {"purpose": purpose, "model": args.model or config["defaultModel"],
+               "started": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
     if not args.purpose:
         meeting["unnamed"] = True  # the menu bar app then lists it by the heading of its summary
     if code:
@@ -968,6 +1717,40 @@ def main():
     p = sub.add_parser("name")
     p.add_argument("speaker")
     p.add_argument("name")
+    filters = argparse.ArgumentParser(add_help=False)
+    filters.add_argument("--since")
+    filters.add_argument("--until")
+    filters.add_argument("--with", dest="with_", action="append", metavar="NAME")
+    filters.add_argument("--folder")
+    filters.add_argument("--json", action="store_true")
+    sub.add_parser("list", parents=[filters])
+    p = sub.add_parser("search", parents=[filters])
+    p.add_argument("words", nargs="+")
+    p.add_argument("--in", dest="in_", action="append", metavar="transcript,summary,notes")
+    p.add_argument("--regex", action="store_true")
+    p.add_argument("-C", "--context", type=int, default=2)
+    p.add_argument("--max", type=int, default=50, help="most runs of lines to print")
+    p = sub.add_parser("show")
+    p.add_argument("meeting")
+    p.add_argument("--transcript", action="store_true")
+    p.add_argument("--from", dest="from_")
+    p.add_argument("--to")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("items", parents=[filters])
+    p.add_argument("--open", action="store_true")
+    p.add_argument("--mine", action="store_true")
+    p.add_argument("--owner")
+    p.add_argument("--kind", action="append")
+    p.add_argument("--status", action="append", choices=STATES)
+    p = sub.add_parser("item")
+    p.add_argument("id")
+    p.add_argument("status", choices=STATES)
+    p.add_argument("ticket", nargs="*")
+    p = sub.add_parser("recap")
+    p.add_argument("plan")
+    p.add_argument("--out")
+    p.add_argument("--no-open", action="store_true")
+    sub.add_parser("reindex")
     args = parser.parse_args(argv)
     args.meetcap_args = extra
     globals()[f"cmd_{args.command}"](args)
