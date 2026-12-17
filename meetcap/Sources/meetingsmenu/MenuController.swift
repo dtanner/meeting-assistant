@@ -2,11 +2,13 @@ import AppKit
 import ServiceManagement
 import UniformTypeIdentifiers
 
-/// The menu bar item: starting a meeting, and recent meetings, each opening its summary.
+/// The menu bar item: starting and ending a meeting, and recent meetings, each opening its summary.
 @MainActor
 final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let itemName = "meetings"
     private var statusItem: NSStatusItem?
+    /// The time the icon shows, nil while nothing is recorded.
+    private var shownTime: String?
     private var windows: [URL: SummaryWindow] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,12 +19,28 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if UserDefaults.standard.object(forKey: place) == nil { UserDefaults.standard.set(300, forKey: place) }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = Self.itemName
-        item.button?.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Otto")
+        item.button?.image = RecordingIcon.idle
         item.button?.toolTip = "Otto"
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        updateIcon()
+        // Looking at the process also notices a recording that crashed. `.common` keeps the time right while the menu is open.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateIcon() }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func updateIcon() {
+        let time = StartMeeting.recordingStart().map { RecordingIcon.label(since: $0) }
+        guard time != shownTime, let item = statusItem else { return }
+        shownTime = time
+        item.length = time == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        item.button?.image = time.map(RecordingIcon.recording) ?? RecordingIcon.idle
+        item.button?.toolTip = time.map { "Otto, recording for \($0)" } ?? "Otto"
     }
 
     /// Opening the app again shows the menu in the middle of the screen, for when the menu bar has no room for the item.
@@ -37,7 +55,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let folders = StartMeeting.folders(), recording = StartMeeting.isRecording()
+        let folders = StartMeeting.folders(), recording = StartMeeting.recordingStart() != nil
         let recent = recording ? [] : RecentFolders.list(saved: (folders ?? []).map(\.path))
         fill(menu, with: Meeting.recent(limit: 10), folders: folders, recent: recent, recording: recording)
     }
@@ -47,6 +65,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if recording {
             // Without an action it is greyed out.
             menu.addItem(withTitle: "Recording a Meeting", action: nil, keyEquivalent: "")
+            add(menu, "End Meeting…", #selector(endMeeting))
         } else {
             menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = startMenu(folders?.map(\.name), recent)
         }
@@ -145,6 +164,23 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `folder` is a path or the name of a saved folder.
     private func start(in folder: String?) {
         meet(["open"] + (folder.map { ["--folder=\($0)"] } ?? []), "Could not start the meeting")
+    }
+
+    @objc private func endMeeting() {
+        guard let start = StartMeeting.recordingStart() else { return }
+        let alert = NSAlert()
+        alert.messageText = "End the meeting?"
+        alert.informativeText = "Recording stops, and the meeting's Claude session writes the summary."
+        alert.addButton(withTitle: "End Meeting")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        // The meeting may have ended, and another begun, while the question was open.
+        guard alert.runModal() == .alertFirstButtonReturn, StartMeeting.recordingStart() == start else { return }
+        // This waits for the summary, so it also fails when that takes minutes or no Claude session is left to write one.
+        StartMeeting.run(["stop"]) { [weak self] problem in
+            guard let problem else { return }
+            self?.alert(StartMeeting.recordingStart() == start ? "Could not end the meeting" : "The meeting ended, but there is no summary yet", problem)
+        }
     }
 
     @objc private func removeFolder(_ sender: NSMenuItem) {

@@ -19,6 +19,7 @@ Status: design decided 2026-12-10. Phase 0 done 2026-12-10. Phase 1 done 2026-12
 | Summary format | `summary.md` and `notes.md` stay Markdown; the menu bar app turns them into HTML only to show them. Every meeting gets the same look, old ones included, and the files paste into Slack or Jira and go back to Claude as they are (decided 2026-12-14) |
 | Repo context | A meeting is about the folder given with `--folder`, else the git repo `meet start` runs in. Claude runs in that folder, with its `CLAUDE.md`, skills, agents, MCP servers, hooks and permission rules; the model and auto mode stay Otto's, and the meeting files stay in the meeting folder. The cost: a rule in the folder can let an action run without a prompt in a session that hears other people, and only the prompt tells Claude to have it confirmed first. Without a folder, Claude runs in the meeting folder (decided 2026-12-16, proposed by Ted and approved by Dan with pull request 12; from 2026-12-14 it was `--add-dir` from the meeting folder, to keep the folder's permissions and hooks out) |
 | Starting from the menu | Start Meeting in the menu bar app offers No Folder, the saved `folders` of the config file, up to 8 recent folders, and Choose Folder…, which can also save one. Recent folders come from past meetings, newest first, then from Claude Code's `history.jsonl` by number of sessions in 30 days, so the list is useful before the first meeting (recent folders decided 2026-12-16, proposed by Ted and approved by Dan with pull request 12). It is always called a folder, never a project. It runs `meet open`, which opens a terminal with `meet start`. The terminal is a command in the config file, not one the code knows; Terminal is the default and the fallback (decided 2026-12-14) |
+| Recording indicator | While a meeting is recorded, the menu bar icon is a white bubble and the time so far on a red block, without animation (decided 2026-12-16 by Dan and Ted, from mockups). Starting a meeting opens the menu bar app if it isn't running, without taking focus, so that terminal users see it too (proposed by Ted and approved by Dan 2026-12-16 with pull request 15) |
 | Packaging | `meetcap` ships as a background app bundle (`Otto.app`, no Dock icon; named `meetcap.app` until 2026-12-13 and `Meeting Assistant.app` until 2026-12-15, bundle ID still `com.dantanner.meetcap` so permissions carry over) that `otto start` launches, so macOS grants mic and system-audio permission to the app itself, whatever terminal runs `otto` (decided 2026-12-10, after Montty without the audio-input entitlement blocked the mic). The plain binary stays for development and file tests |
 | Distribution | Public repo `dtanner/otto`, MIT. `just bump` tags a version; GitHub Actions signs with Developer ID, notarizes, publishes a DMG and updates the cask in the shared tap `dtanner/homebrew-tap`. No unsigned releases. `otto` ships inside the app (decided 2026-12-11) |
 | Launch | `otto start "purpose" [--model ...]` creates the meeting folder, starts capture, opens an interactive Claude Code session that monitors `asks.txt`. Ending it (decided 2026-12-13): tell Claude to end the meeting, which runs `otto stop --no-wait`; or quit Claude, and `otto` asks whether to end it (Enter = yes) and has Claude write the summary in a one-off run; closing the terminal window ends it too. `otto stop` from another terminal still works. `/otto` is the other way in, see Attaching a session |
@@ -294,6 +295,17 @@ Phase 6g notes (2026-12-16), checked with Claude Code 2.1.350 in print mode:
 - In a folder that was never trusted, Claude Code loads no `CLAUDE.md`, with or without Otto. In a terminal it asks about trust first
 - After `/clear`, `otto resume` and `otto finish` should reopen the conversation from before it, since the saved ID is the first one. Not tested
 - If the folder is gone when the summary is due, a fresh session in the meeting folder writes it
+
+### Phase 6h: Show in the menu bar that a meeting is being recorded
+
+- [x] Red icon with the time while recording (`RecordingIcon.swift`), checked every second, so a capture that crashed counts as ended
+- [x] The menu bar app ignores a pid file from before the Mac last started, as `otto` does
+- [x] `otto start` and `/otto` open the menu bar app
+- [x] End Meeting… in the menu while recording. It asks first, then runs `otto stop`
+- [x] README
+- [x] Dan approves opening the menu bar app at the start of a meeting
+- [ ] A real meeting with the new icon
+- **Done when:** a meeting started in a terminal, with the menu bar app closed, shows the red icon until it ends
 
 ### Phase 7: Work Mac rollout
 - [ ] Build from source on the work Mac; grant mic and system-audio-recording permissions
