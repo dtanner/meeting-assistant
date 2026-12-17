@@ -241,7 +241,7 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 You don't need headphones. Echo cancellation removes the call from the mic signal before transcription, and keeps your voice when you talk over it. `echoCancellation` in the settings, or `--echo-cancel` for one meeting (`otto start "purpose" -- --echo-cancel webrtc`), picks how:
 
 - `apple`, the default: voice processing in macOS. It removes whatever the Mac plays
-- `webrtc`, experimental: the canceller from WebRTC, inside Otto, which compares the mic with the tapped call audio. It removes only the call, and needs the system audio permission. Try it where Apple's fails: with a USB mic and a TV soundbar, Apple's removed almost nothing
+- `webrtc`, experimental: the canceller from WebRTC, inside Otto, which compares the mic with the tapped call audio. It removes only the call, and needs the system audio permission. A recording of the mic alone uses Apple's instead. Try it where Apple's fails: with a USB mic and a TV soundbar, Apple's removed almost nothing
 - `off`
 
 As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
