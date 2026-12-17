@@ -256,8 +256,6 @@ Drawbacks: the Multi-Output Device disables the system volume keys, and every ap
 
 ## Development
 
-See [docs/PLAN.md](docs/PLAN.md) for the design and build status.
-
 ### From source
 
 Needs Xcode with Swift 6.2 or later and Python 3.
