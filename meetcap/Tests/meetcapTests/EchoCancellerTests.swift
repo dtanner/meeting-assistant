@@ -7,6 +7,14 @@ import Testing
 
 private let rate = Double(sampleRate)
 
+/// Runs long computations on a thread of their own. On the threads that Swift's tasks share, they would hold up the
+/// timers of tests that wait for a moment.
+private func aside<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        Thread.detachNewThread { continuation.resume(returning: work()) }
+    }
+}
+
 /// Noise in bursts of about a syllable, the same for the same seed.
 private func speech(seconds: Double, seed: UInt64) -> [Float] {
     var state = seed
@@ -52,52 +60,66 @@ private func cancel(call: [Float], mic: [Float]) async throws -> (out: [Float], 
         let frame = AudioFrame(
             samples: Array(mic[start..<start + 1600]), arrival: Date(), time: CaptureTime(position: start, seconds: micTime))
         out += await canceller.clean(frame).samples
+        // A call into an actor nobody else uses does not pause, so without this the loop would keep its thread.
+        await Task.yield()
     }
     return (out, await canceller.delay)
 }
 
 @Test(arguments: [0.005, 0.15, 0.35])
 func removesTheCallAtAnyDelay(delay: Double) async throws {
-    let call = speech(seconds: 12, seed: 1)
-    let mic = echo(of: call, delay: delay)
+    let (call, mic) = await aside {
+        let call = speech(seconds: 12, seed: 1)
+        return (call, echo(of: call, delay: delay))
+    }
     let result = try await cancel(call: call, mic: mic)
     let tail = 6 * sampleRate..<11 * sampleRate
-    #expect(level(mic[tail]) - level(result.out[tail]) > 20)
+    let removed = await aside { level(mic[tail]) - level(result.out[tail]) }
+    #expect(removed > 20)
     #expect(abs(Double(try #require(result.delay)) - delay * 1000) < 30)
 }
 
 /// The call's clock runs `drift` faster than the mic's for 2 minutes. Each sample's value is its own stream position.
 @Test(arguments: [-200e-6, 200e-6])
-func followsClockDriftWithoutJumps(drift: Double) {
-    var reference = CallReference()
+func followsClockDriftWithoutJumps(drift: Double) async {
     let callRate = rate * (1 + drift)
-    var fed = 0
-    var last: Float?
-    for block in 0..<12_000 {
-        let seconds = Double(block) * 0.01
-        while Double(fed) / callRate < seconds + 0.1 {
-            reference.add((fed..<fed + 160).map { Float($0) }, at: CaptureTime(position: fed, seconds: Double(fed) / callRate))
-            fed += 160
+    // The largest distance from where the call's clock is, and the largest step between blocks beyond one sample.
+    let (offset, jump) = await aside {
+        var reference = CallReference()
+        var fed = 0
+        var last: Float?
+        var worst = (offset: 0.0, jump: Float(0))
+        for block in 0..<12_000 {
+            let seconds = Double(block) * 0.01
+            while Double(fed) / callRate < seconds + 0.1 {
+                reference.add((fed..<fed + 160).map { Float($0) }, at: CaptureTime(position: fed, seconds: Double(fed) / callRate))
+                fed += 160
+            }
+            let read = reference.read(160, from: seconds)
+            guard block > 0 else { continue }
+            worst.offset = max(worst.offset, abs(Double(read[0]) - seconds * callRate))
+            if let last { worst.jump = max(worst.jump, abs(read[0] - last - 1)) }
+            last = read[159]
         }
-        let read = reference.read(160, from: seconds)
-        guard block > 0 else { continue }
-        #expect(abs(Double(read[0]) - seconds * callRate) < 5)
-        if let last { #expect(abs(read[0] - last - 1) < 0.2) }
-        last = read[159]
+        return worst
     }
+    #expect(offset < 5)
+    #expect(jump < 0.2)
 }
 
 @Test func keepsTheUsersVoice() async throws {
-    let call = speech(seconds: 12, seed: 3)
-    let voice = speech(seconds: 12, seed: 4).enumerated().map { $0.offset < 6 * sampleRate ? 0 : $0.element }
-    let mic = zip(echo(of: call, delay: 0.15), voice).map { $0 + $1 }
+    let (call, voice, mic) = await aside {
+        let call = speech(seconds: 12, seed: 3)
+        let voice = speech(seconds: 12, seed: 4).enumerated().map { $0.offset < 6 * sampleRate ? 0 : $0.element }
+        return (call, voice, zip(echo(of: call, delay: 0.15), voice).map { $0 + $1 })
+    }
     let out = try await cancel(call: call, mic: mic).out
     let tail = 6 * sampleRate..<11 * sampleRate
     #expect(abs(level(out[tail]) - level(voice[tail])) < 6)
 }
 
 @Test func leavesTheMicAloneWithoutACall() async throws {
-    let voice = speech(seconds: 4, seed: 5)
+    let voice = await aside { speech(seconds: 4, seed: 5) }
     let out = try await cancel(call: [], mic: voice).out
     let tail = sampleRate..<3 * sampleRate
     #expect(abs(level(out[tail]) - level(voice[tail])) < 1)
