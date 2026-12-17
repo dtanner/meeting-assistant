@@ -20,6 +20,8 @@ MODES = {"off": "no cancellation", "apple": "Apple", "webrtc": "WebRTC"}
 # Without --voice the call stops after this many turns, about half of it.
 SHORT_TURNS = 5
 SPEAKER = "Mic"
+# dBFS; a live mic in a silent room is far above it.
+DEAD_MIC = -90
 
 
 def output_device():
@@ -49,22 +51,36 @@ def play(seconds, prompts):
         player.kill()
 
 
+def start(folder, mode):
+    """Starts the capture. On Ctrl-C the script stops the app it launched, so wait for it instead of killing it."""
+    child = subprocess.Popen(
+        [APP, "start", folder, "--call-apps", "afplay", "--keep-bleed", "--no-triggers", "--no-names", "--no-diarize",
+         "--meter", "--speaker", SPEAKER, "--echo-cancel", mode], stdout=subprocess.DEVNULL)
+    interrupted = False
+    while True:
+        try:
+            status = child.wait()
+            break
+        except KeyboardInterrupt:
+            interrupted = True
+    if interrupted:
+        raise KeyboardInterrupt
+    if status:
+        sys.exit("echo-check: the capture did not start")
+
+
 def run(mode, folder, seconds, prompts):
     """Records the fake call with one canceller. Returns the transcript and the log before and during the call."""
     log = folder / "meetcap.log"
-    start = subprocess.run(
-        [APP, "start", folder, "--call-apps", "afplay", "--keep-bleed", "--no-triggers", "--no-names", "--no-diarize",
-         "--meter", "--speaker", SPEAKER, "--echo-cancel", mode], stdout=subprocess.DEVNULL)
-    if start.returncode:
-        sys.exit("echo-check: the capture did not start")
     try:
+        start(folder, mode)
         time.sleep(4)
         before = log.read_text()
         play(seconds, prompts)
         during = log.read_text()[len(before):]
         time.sleep(3)
     finally:
-        subprocess.run([APP, "stop", folder], stdout=subprocess.DEVNULL)
+        subprocess.run([APP, "stop", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return folder / "transcript.txt", before, during, log.read_text()
 
 
@@ -84,15 +100,19 @@ def verdict(results):
     if min(r["tapped"] for r in results.values()) < 80:
         return ("Otto did not hear the call itself, so this check says nothing about echo. Allow Otto in System Settings > "
                 "Privacy & Security > Screen & System Audio Recording, and try again.")
-    if results["off"]["leaked"] <= 2:
+    off = results["off"]
+    if off["level"] is None or off["level"] < DEAD_MIC or (off["leaked"] <= 2 and off["voice"] is not None and off["voice"] < 20):
+        return ("Otto heard nothing from the mic, so this check says nothing about echo. Check the input device in System "
+                "Settings > Sound, and `micChannel` in the config file if the mic is on another input of an audio interface.")
+    if off["leaked"] <= 2:
         return "The mic does not pick up the call here, so there is nothing to cancel. Turn the speakers up if that is a surprise."
     cancellers = {mode: r for mode, r in results.items() if mode != "off"}
+    if min(r["leaked"] for r in cancellers.values()) > 10:
+        return "Neither canceller keeps the call out of the mic lines on this setup."
     # Losing the user's words is as bad as keeping the call's.
     cost = {mode: r["leaked"] + (100 - r["voice"] if r["voice"] is not None else 0) for mode, r in cancellers.items()}
-    best = min(cost, key=cost.get)
-    if cancellers[best]["leaked"] > 10:
-        return "Neither canceller keeps the call out of the mic lines on this setup."
-    if max(cost.values()) - min(cost.values()) <= 5:
+    best = min((mode for mode in cost if cancellers[mode]["leaked"] <= 10), key=cost.get)
+    if max(cost.values()) - min(cost.values()) <= 5 and max(r["leaked"] for r in cancellers.values()) <= 10:
         text = "Both cancellers do about equally well on this setup."
     else:
         text = f"{MODES[best]}'s canceller does better on this setup."
@@ -132,8 +152,8 @@ def main():
         print(f"  {name}...", flush=True)
         (folder / mode).mkdir()
         transcript, before, during, log = run(mode, folder / mode, seconds, prompts)
-        results[mode] = score(transcript, conversation, script)
         levels[mode] = level(before), level(during)
+        results[mode] = score(transcript, conversation, script) | {"level": levels[mode][1]}
         if found := re.search(r"\[mic: (.+?), \d+ Hz", log):
             mic = found[1]
         if found := re.search(r"the call reached the mic after (-?\d+) ms", log):

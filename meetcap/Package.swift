@@ -6,7 +6,7 @@ import PackageDescription
 let infoPlist = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("Support/Info.plist").path
 
-// What WebRTC's own build defines on macOS.
+// What WebRTC's own build defines on macOS. Without NDEBUG its debug checks are on, and a failed one ends the process.
 let webrtcDefines = [("WEBRTC_POSIX", "1"), ("WEBRTC_MAC", "1"), ("WEBRTC_APM_DEBUG_DUMP", "0")]
 let webrtcRoots = ["upstream/webrtc-audio-processing/webrtc", "upstream/abseil-cpp"]
 
@@ -36,9 +36,9 @@ let package = Package(
                 "upstream/webrtc-audio-processing/webrtc/common_audio/third_party/spl_sqrt_floor/LICENSE",
             ],
             cSettings: webrtcDefines.map { .define($0.0, to: $0.1) } + webrtcRoots.map { .headerSearchPath($0) }
-                + [.disableWarning("shorten-64-to-32")],
+                + [.disableWarning("shorten-64-to-32"), .define("NDEBUG", .when(configuration: .release))],
             cxxSettings: webrtcDefines.map { .define($0.0, to: $0.1) } + webrtcRoots.map { .headerSearchPath($0) }
-                + [.disableWarning("shorten-64-to-32")]
+                + [.disableWarning("shorten-64-to-32"), .define("NDEBUG", .when(configuration: .release))]
         ),
         .executableTarget(
             name: "meetcap",

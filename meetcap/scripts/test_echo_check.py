@@ -18,21 +18,25 @@ def score(*lines, script=()):
         return check.score(path, CALL, script)
 
 
-def result(leaked, voice=None, tapped=100):
+def scored(leaked, voice=None, tapped=100):
     return {"leaked": leaked, "voice": voice, "tapped": tapped}
+
+
+def result(leaked, voice=None, tapped=100, level=-35):
+    return scored(leaked, voice, tapped) | {"level": level}
 
 
 class Score(unittest.TestCase):
     def test_a_copy_of_the_call_is_all_leak(self):
         call = "Two days is fine. Do we need anything from the payments team?"
-        self.assertEqual(score(f"Mic: {call}", f"Call: {call}"), result(100))
+        self.assertEqual(score(f"Mic: {call}", f"Call: {call}"), scored(100))
 
     def test_the_users_words_are_not_leaks(self):
         found = score("Mic: The library closes early today.", script=SCRIPT)
-        self.assertEqual(found, result(0, voice=100, tapped=0))
+        self.assertEqual(found, scored(0, voice=100, tapped=0))
 
     def test_an_empty_transcript(self):
-        self.assertEqual(score(script=SCRIPT), result(0, voice=0, tapped=0))
+        self.assertEqual(score(script=SCRIPT), scored(0, voice=0, tapped=0))
 
 
 class Verdict(unittest.TestCase):
@@ -55,6 +59,16 @@ class Verdict(unittest.TestCase):
 
     def test_both_fail(self):
         self.assertIn("Neither", check.verdict({"off": result(95), "apple": result(90), "webrtc": result(40)}))
+
+    def test_one_that_keeps_the_call_out_is_enough(self):
+        text = check.verdict({"off": result(95), "apple": result(12, voice=95), "webrtc": result(0, voice=80)})
+        self.assertIn("WebRTC's canceller does better", text)
+
+    def test_a_dead_mic_proves_nothing(self):
+        silent = result(0, level=-180)
+        self.assertIn("nothing from the mic", check.verdict({"off": silent, "apple": result(60), "webrtc": silent}))
+        unheard = result(0, voice=0)
+        self.assertIn("nothing from the mic", check.verdict({"off": unheard, "apple": result(60, voice=90), "webrtc": unheard}))
 
     def test_headphones(self):
         self.assertIn("nothing to cancel", check.verdict({"off": result(0), "apple": result(0), "webrtc": result(0)}))

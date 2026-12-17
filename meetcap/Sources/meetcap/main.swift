@@ -317,8 +317,12 @@ func run(_ command: String, _ args: [String]) async throws {
         let pidFile = option("--pid-file", in: args).map { URL(fileURLWithPath: $0) }
         let sources = Set((option("--sources", in: args) ?? "mic,call").split(separator: ",").map(String.init))
         guard !sources.isEmpty, sources.isSubset(of: ["mic", "call"]) else { fail("bad --sources; use mic, call or mic,call") }
-        if options.echoCancellation == .webrtc, input == nil, sources == ["mic"] {
-            fail("--echo-cancel webrtc needs the call audio; use --sources mic,call")
+        if options.echoCancellation == .webrtc, input == nil, !sources.contains("call") {
+            guard !args.contains("--echo-cancel") else {
+                fail("error: --echo-cancel webrtc needs the call audio; use --sources mic,call")
+            }
+            // From the settings: with no call captured there is nothing to remove.
+            options.echoCancellation = .off
         }
         let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? config.callApps
         let triggers = input == nil ? sources.contains("mic") && !args.contains("--no-triggers") : args.contains("--triggers")
