@@ -15,6 +15,8 @@ jobs:
   release:
     runs-on: xcode-27
     timeout-minutes: 60
+    # The secrets live in this environment, which only version tags can use, and only admins can push those.
+    environment: release
     steps:
       # An unsigned build would be blocked by Gatekeeper and lose its permissions on every update, so stop early.
       - name: Check the secrets are set
@@ -32,7 +34,7 @@ jobs:
           done
           exit $missing
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check the tag matches Info.plist
         run: |
