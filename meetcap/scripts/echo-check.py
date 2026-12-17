@@ -108,7 +108,7 @@ def verdict(results):
         return "The mic does not pick up the call here, so there is nothing to cancel. Turn the speakers up if that is a surprise."
     cancellers = {mode: r for mode, r in results.items() if mode != "off"}
     # One that lets nothing at all through may keep the user out too; only their words can tell.
-    silent = [mode for mode, r in cancellers.items() if (r["level"] is None or r["level"] < DEAD_MIC) and not r["voice"]]
+    silent = [mode for mode, r in cancellers.items() if (r["level"] is None or r["level"] < DEAD_MIC) and r["voice"] is None]
     if silent:
         names = " and ".join(MODES[mode] for mode in silent)
         return f"The mic was completely silent with {names}, so your own voice may be lost too. Run this with --voice to find out."
@@ -116,7 +116,13 @@ def verdict(results):
         return "Neither canceller keeps the call out of the mic lines on this setup."
     # Losing the user's words is as bad as keeping the call's.
     cost = {mode: r["leaked"] + (100 - r["voice"] if r["voice"] is not None else 0) for mode, r in cancellers.items()}
-    best = min((mode for mode in cost if cancellers[mode]["leaked"] <= 10), key=cost.get)
+    # Worth using: keeps the call out, loses few words that were there without it, and is not far behind the other one.
+    least = max(1, (off["voice"] or 0) - 20)
+    usable = [mode for mode, r in cancellers.items() if r["leaked"] <= 10 and (r["voice"] is None or r["voice"] >= least)
+              and cost[mode] <= min(cost.values()) + 20]
+    if not usable:
+        return "Neither canceller works well on this setup: each one leaves the call in the mic lines or loses too many of your words."
+    best = min(usable, key=cost.get)
     if max(cost.values()) - min(cost.values()) <= 5 and max(r["leaked"] for r in cancellers.values()) <= 10:
         text = "Both cancellers do about equally well on this setup."
     else:

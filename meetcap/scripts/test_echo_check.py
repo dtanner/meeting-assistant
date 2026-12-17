@@ -74,6 +74,14 @@ class Verdict(unittest.TestCase):
         text = check.verdict({"off": result(95), "apple": result(0, level=-180), "webrtc": result(6)})
         self.assertIn("completely silent with Apple", text)
 
+    def test_a_measured_voice_decides_about_a_silent_mic(self):
+        text = check.verdict({"off": result(95, voice=30), "apple": result(0, voice=0, level=-180), "webrtc": result(0, voice=95)})
+        self.assertIn("WebRTC's canceller does better", text)
+
+    def test_never_recommends_one_that_loses_the_voice(self):
+        text = check.verdict({"off": result(95, voice=30), "apple": result(5, voice=0), "webrtc": result(12, voice=95)})
+        self.assertIn("Neither canceller works well", text)
+
     def test_headphones(self):
         self.assertIn("nothing to cancel", check.verdict({"off": result(0), "apple": result(0), "webrtc": result(0)}))
 
