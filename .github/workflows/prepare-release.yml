@@ -1,0 +1,72 @@
+# Opens a release PR, from the Actions tab or the GitHub app on a phone: sets the version on release/<version> and
+# puts GitHub's generated notes, the PRs merged since the last release, in the description. Edit them there and merge;
+# tag-release.yml then tags the merge. Nothing here uses Claude or any secret.
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, like 1.2.3. Empty means the next patch
+        required: false
+        default: ""
+
+permissions:
+  contents: write # push the release branch
+  pull-requests: write # open and label the PR
+  actions: write # start CI on it, since a PR opened with this token starts no workflows
+
+concurrency:
+  group: prepare-release
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check it runs on main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::run it on main, not $GITHUB_REF_NAME"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags and commits the version and notes come from
+
+      - name: Work out the version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          out=$(release/next-version.sh "$REQUESTED")
+          read -r version prev <<< "$out"
+          if git ls-remote --exit-code --heads origin "release/$version" > /dev/null; then
+            echo "::error::release/$version exists; merge or close its PR, or delete the branch"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PREV=$prev" >> "$GITHUB_ENV"
+
+      - name: Generate the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # .github/release.yml leaves out PRs labelled release or internal.
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$VERSION" \
+            -f target_commitish="$GITHUB_SHA" ${PREV:+-f previous_tag_name="$PREV"} --jq .body > "$RUNNER_TEMP/notes.md"
+
+      - name: Open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="release/$VERSION"
+          git switch --create "$branch"
+          release/set-version.sh "$VERSION"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet --all --message "Version $VERSION"
+          git push --quiet origin "$branch"
+          gh label create release --force --color 0e8a16 --description "A release PR, left out of release notes"
+          url=$(gh pr create --base main --head "$branch" --title "Version $VERSION" --label release --body-file "$RUNNER_TEMP/notes.md")
+          gh pr comment "$url" --body "The description is the release notes, drafted by GitHub from the PRs merged since the last release: edit it to change them. Merging tags the merge commit once you approve the release-tag deployment, and the tag publishes the release. Close the PR and delete the branch to call it off."
+          gh workflow run ci.yml --ref "$branch"
+          echo "Release PR: $url" >> "$GITHUB_STEP_SUMMARY"
