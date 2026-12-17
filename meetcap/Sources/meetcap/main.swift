@@ -324,8 +324,8 @@ func run(_ command: String, _ args: [String]) async throws {
             guard !args.contains("--echo-cancel") else {
                 fail("error: --echo-cancel webrtc needs the call audio; use --sources mic,call")
             }
-            // From the settings: Apple's needs no captured call.
-            options.echoCancellation = .apple
+            // From the settings: Apple's needs no captured call, but hears only the first channel.
+            options.echoCancellation = options.channel == 1 ? .apple : .off
         }
         let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? config.callApps
         let triggers = input == nil ? sources.contains("mic") && !args.contains("--no-triggers") : args.contains("--triggers")
