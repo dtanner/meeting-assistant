@@ -66,38 +66,20 @@ install-hooks:
     chmod +x "$hook"
     echo "installed $hook"
 
-# Release: set the version, commit, tag with notes, push. Without a version, the next patch
+# Release: set the version, commit, tag with notes, push. Without a version, the next patch. From a phone, see README
 bump version="":
     #!/usr/bin/env bash
     set -euo pipefail
     git fetch --quiet --tags origin main
     [ -z "$(git status --porcelain)" ] || { echo "uncommitted changes; commit or stash them first" >&2; exit 1; }
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "HEAD is not origin/main" >&2; exit 1; }
-    prev=$(git describe --tags --abbrev=0 --match '[0-9]*' 2>/dev/null || true)
-    version="{{version}}"
-    if [ -z "$version" ]; then
-        if [ -n "$prev" ]; then version="${prev%.*}.$((${prev##*.} + 1))"; else version=0.1.0; fi
-    fi
-    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "expected a version like 1.2.3, got $version" >&2; exit 1; }
-    ! git rev-parse -q --verify "refs/tags/$version" >/dev/null || { echo "tag $version exists" >&2; exit 1; }
+    out=$(release/next-version.sh "{{version}}")
+    read -r version prev <<< "$out"
     just check
 
     notes=$(mktemp)
     trap 'rm -f "$notes"' EXIT
-    log=$(git log ${prev:+"$prev..HEAD"} --no-merges --format='- %s')
-    prompt="Write release notes for version $version of Otto, a macOS command-line tool that transcribes
-    Teams and Slack calls on the Mac and lets Claude Code answer questions during them.
-    Commits since ${prev:-the beginning}:
-
-    $log
-
-    Output only a bullet list (- item), one line per bullet, past tense. Cover what users will notice and merge
-    related commits. Skip version bumps, CI and refactoring. Never use the word copilot."
-    # Without </dev/null, claude reads the answers piped into `just bump` as part of its prompt.
-    if ! claude -p "$prompt" < /dev/null > "$notes" 2>/dev/null || [ ! -s "$notes" ]; then
-        echo "Claude did not write notes; using the commit subjects" >&2
-        printf '%s\n' "$log" > "$notes"
-    fi
+    release/notes.sh "$version" "$prev" > "$notes"
     echo; echo "Release $version:"; cat "$notes"; echo
     read -rp "Edit the notes, publish, or stop? [e/p/S] " answer
     if [ "$answer" = e ]; then
@@ -106,7 +88,7 @@ bump version="":
     fi
     [ "$answer" = p ] || { echo "stopped; nothing was changed"; exit 1; }
 
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" {{plist}}
+    release/set-version.sh "$version"
     git add {{plist}}
     git diff --cached --quiet || git commit --quiet -m "Version $version"
     git tag -a "$version" --cleanup=verbatim -F "$notes"

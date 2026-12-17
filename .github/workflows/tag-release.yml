@@ -1,0 +1,81 @@
+# Tags a merged release PR from prepare-release.yml, with its description as the notes. The tag starts release.yml.
+name: Tag release
+
+on:
+  push:
+    branches: [main]
+    paths: [meetcap/Support/Info.plist]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: tag-release
+
+jobs:
+  # Without an environment, so a version commit from `just bump`, which pushes its own tag, asks for no approval.
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      pr: ${{ steps.find.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find the release PR
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n '/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' meetcap/Support/Info.plist)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Info.plist has version '$version'"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" > /dev/null; then
+            echo "$version is tagged already"
+            exit 0
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq ".[]
+            | select(.merged_at != null and .head.ref == \"release/$version\" and .head.repo.full_name == \"$GITHUB_REPOSITORY\")
+            | .number")
+          if [ -z "$pr" ]; then
+            echo "::notice::Info.plist is at $version, untagged, and $GITHUB_SHA is not a merged release/$version PR; not tagging"
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+  tag:
+    needs: find
+    if: needs.find.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Waits for your approval, and holds the deploy key that the version tags ruleset lets push tags.
+    environment: release-tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tag and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.find.outputs.version }}
+          PR: ${{ needs.find.outputs.pr }}
+          RELEASE_TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
+        run: |
+          [ -n "$RELEASE_TAG_KEY" ] || { echo "::error::secret RELEASE_TAG_KEY is not set; run release/setup-phone-releases.sh"; exit 1; }
+          # Read now rather than at merge, so edits made before approving count. The GitHub app may send CRLF.
+          gh pr view "$PR" --json body --jq .body | tr -d '\r' > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::PR #$PR has no description to use as the notes"; exit 1; }
+          key="$RUNNER_TEMP/tag-key"
+          (umask 077; printf '%s\n' "$RELEASE_TAG_KEY" > "$key")
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag -a "$VERSION" --cleanup=verbatim -F "$RUNNER_TEMP/notes.md" "$GITHUB_SHA"
+          # A deploy key's push starts workflows, unlike this job's token, so release.yml runs.
+          git push "git@github.com:$GITHUB_REPOSITORY.git" "refs/tags/$VERSION"
+          echo "Tagged $VERSION: https://github.com/$GITHUB_REPOSITORY/actions/workflows/release.yml" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/tag-key"

@@ -289,7 +289,14 @@ Plain `otto` is the installed release (`which otto` shows which copy that is). `
 
 ### Releasing
 
-`just bump` (next patch) or `just bump 0.2.0`, from an up-to-date `main`. It drafts release notes with Claude, asks before publishing, then pushes a version tag. The tag makes GitHub Actions build, sign and notarize a DMG, publish the GitHub release and update the cask in [dtanner/homebrew-tap](https://github.com/dtanner/homebrew-tap). If a release fails for a reason outside the code, use "Re-run failed jobs" on GitHub; otherwise fix it and bump again.
+A version tag makes GitHub Actions build, sign and notarize a DMG, publish the GitHub release and update the cask in [dtanner/homebrew-tap](https://github.com/dtanner/homebrew-tap). Only admins can push version tags. There are two ways to push one:
+
+- **From the Mac:** `just bump` (next patch) or `just bump 0.2.0`, from an up-to-date `main`. It runs `just check`, drafts release notes with Claude, asks before publishing, then pushes the version commit and tag.
+- **From GitHub, on a phone too:** run the "Prepare release" workflow from the Actions tab, with a version or empty for the next patch. It opens a `release/<version>` PR with the version set and GitHub's generated notes, the PRs merged since the last release, as the description, and starts CI on it. Label a PR `internal` to keep it out of the notes. Edit the notes in the description, then merge. "Tag release" waits for you to approve its `release-tag` deployment, then tags the merge with the description as the notes. To call it off, close the PR and delete the branch.
+
+If a release fails for a reason outside the code, use "Re-run failed jobs" on GitHub; otherwise fix it and release again.
+
+The release secrets are in GitHub environments: `release` holds the signing and notarizing secrets (set by `release/setup-secrets.sh`), and `release-tag` the deploy key that pushes tags (set by `release/setup-phone-releases.sh`). Run `release/setup-secrets.sh` in a terminal: it asks for passwords.
 
 ## License
 

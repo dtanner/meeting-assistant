@@ -1,0 +1,6 @@
+# What GitHub's generated release notes leave out, used by .github/workflows/prepare-release.yml. Not a workflow.
+changelog:
+  exclude:
+    labels:
+      - release # the PRs prepare-release.yml opens
+      - internal # label a PR this to keep it out of the notes

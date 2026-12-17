@@ -1,4 +1,4 @@
-# Runs when `just bump` pushes a version tag: signed and notarized DMG → GitHub release → Homebrew cask.
+# Runs when `just bump` or tag-release.yml pushes a version tag: signed and notarized DMG → GitHub release → Homebrew cask.
 name: Release
 
 on:
