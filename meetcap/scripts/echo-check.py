@@ -107,6 +107,11 @@ def verdict(results):
     if off["leaked"] <= 2:
         return "The mic does not pick up the call here, so there is nothing to cancel. Turn the speakers up if that is a surprise."
     cancellers = {mode: r for mode, r in results.items() if mode != "off"}
+    # One that lets nothing at all through may keep the user out too; only their words can tell.
+    silent = [mode for mode, r in cancellers.items() if (r["level"] is None or r["level"] < DEAD_MIC) and not r["voice"]]
+    if silent:
+        names = " and ".join(MODES[mode] for mode in silent)
+        return f"The mic was completely silent with {names}, so your own voice may be lost too. Run this with --voice to find out."
     if min(r["leaked"] for r in cancellers.values()) > 10:
         return "Neither canceller keeps the call out of the mic lines on this setup."
     # Losing the user's words is as bad as keeping the call's.
@@ -119,7 +124,9 @@ def verdict(results):
         if best == "webrtc":
             text += ' To use it, put "echoCancellation": "webrtc" in ~/.config/otto/config.json.'
     voice = cancellers[best]["voice"]
-    if voice is not None and voice < 80:
+    if voice is None:
+        text += " This did not test your own voice over the call; --voice does."
+    elif voice < 80:
         text += f" It kept only {voice}% of your words while the call was talking; quieter speakers or a closer mic help."
     return text
 

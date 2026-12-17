@@ -118,7 +118,19 @@ func followsClockDriftWithoutJumps(drift: Double) {
     reference.add(ramp, at: CaptureTime(position: 1600, seconds: 12.1))
     #expect(reference.read(4, from: 12.1 + 50 / rate).map { $0.rounded() } == [50, 51, 52, 53])
     #expect(reference.read(4, from: 11) == [0, 0, 0, 0])
-    // A new tap counts from 0.
-    reference.add(ramp, at: CaptureTime(position: 0, seconds: 20))
-    #expect(reference.read(2, from: 20 + 7 / rate).map { $0.rounded() } == [7, 8])
+    // A pause longer than what is kept.
+    reference.add(ramp, at: CaptureTime(position: 3200, seconds: 60))
+    #expect(reference.read(2, from: 60 + 7 / rate).map { $0.rounded() } == [7, 8])
+}
+
+/// A mic frame may wait for the call audio of its moment while the tap is replaced.
+@Test(arguments: [0.15, 0.05])
+func keepsTheCallFromBeforeANewTap(after: Double) {
+    var reference = CallReference()
+    let ramp = (0..<1600).map { Float($0) }
+    reference.add(ramp, at: CaptureTime(position: 0, seconds: 10))
+    reference.add(ramp, at: CaptureTime(position: 0, seconds: 10 + after))
+    #expect(reference.read(4, from: 10 + 100 / rate).map { $0.rounded() } == [100, 101, 102, 103])
+    #expect(reference.read(4, from: 10 + after + 500 / rate).map { $0.rounded() } == [500, 501, 502, 503])
+    #expect(abs((reference.end ?? 0) - (10.1 + after)) < 0.001)
 }

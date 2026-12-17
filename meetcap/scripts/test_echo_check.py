@@ -70,6 +70,10 @@ class Verdict(unittest.TestCase):
         unheard = result(0, voice=0)
         self.assertIn("nothing from the mic", check.verdict({"off": unheard, "apple": result(60, voice=90), "webrtc": unheard}))
 
+    def test_a_canceller_that_silences_the_mic_does_not_win(self):
+        text = check.verdict({"off": result(95), "apple": result(0, level=-180), "webrtc": result(6)})
+        self.assertIn("completely silent with Apple", text)
+
     def test_headphones(self):
         self.assertIn("nothing to cancel", check.verdict({"off": result(0), "apple": result(0), "webrtc": result(0)}))
 

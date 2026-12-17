@@ -129,6 +129,8 @@ func listen(
 
     var pipelines: [Pipeline] = []
     let canceller = options.echoCancellation == .webrtc && input == nil ? try EchoCanceller() : nil
+    let callCapture = CallCapture(apps: callApps, meter: options.meter)
+    var callFrames: AsyncStream<AudioFrame>?
     if let input {
         let diarizer = diarize == true ? try await CallDiarizer(progressHandler: setup.handler) : nil
         var frames = try fileFrames(input)
@@ -142,6 +144,9 @@ func listen(
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
             let capture = MicCapture()
+            // A call may be playing already, and the canceller has to hear it from the mic's first sample on, not only
+            // once the models of the call pipeline are loaded.
+            if let canceller { callFrames = canceller.hearing(callCapture.start()) }
             var frames = try capture.start(
                 channel: options.channel, meter: options.meter, echoCancel: options.echoCancellation == .apple)
             if let canceller {
@@ -165,13 +170,11 @@ func listen(
             }
             let reader = namer.map { HuddleReader(namer: $0) }
             let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer, namer: namer)
-            let capture = CallCapture(apps: callApps, meter: options.meter)
-            var frames = capture.start()
+            var frames = callFrames ?? callCapture.start()
             reader?.start()
-            if let canceller { frames = canceller.hearing(frames) }
             if let diarizer { frames = diarizer.feeding(frames) }
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: {
-                capture.stop()
+                callCapture.stop()
                 reader?.stop()
             }))
         }

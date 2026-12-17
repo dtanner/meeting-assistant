@@ -27,29 +27,38 @@ struct CallReference {
     private static let kept = 5 * sampleRate
     private static let rate = Double(sampleRate)
 
+    /// The call without gaps: silence stands for the time when the tap delivered nothing.
     private var samples: [Float] = []
-    /// Stream position of `samples[0]`.
-    private var base = 0
+    /// Samples dropped from the front so far, so that `dropped` is the index of `samples[0]`.
+    private var dropped = 0
+    /// Index and time of the first sample of the latest frame.
     private var latest: CaptureTime?
-    /// Stream position the next block starts at.
+    /// Position in the tap's own count that the next frame has when nothing is missing.
+    private var expected = 0
+    /// Index the next block starts at.
     private var next: Double?
 
     /// Time just after the last sample; nil before the first frame.
-    var end: Double? { latest.map { $0.seconds + Double(base + samples.count - $0.position) / Self.rate } }
+    var end: Double? { latest.map { $0.seconds + Double(dropped + samples.count - $0.position) / Self.rate } }
 
     mutating func add(_ new: [Float], at time: CaptureTime) {
-        // A new tap starts counting from 0, and a paused one continues counting at a later time.
-        if time.position != base + samples.count || abs(time.seconds - (end ?? time.seconds)) > 0.05 {
-            samples.removeAll()
-            base = time.position
-            next = nil
+        // A new tap starts counting from 0, and a paused one counts on at a later time. The mic may still have to read
+        // what came before, so that is kept.
+        if let end, time.position != expected || abs(time.seconds - end) > 0.05 {
+            let gap = Int(((time.seconds - end) * Self.rate).rounded())
+            if gap >= 0 {
+                samples += [Float](repeating: 0, count: min(gap, Self.kept))
+            } else {
+                samples.removeLast(min(-gap, samples.count))
+            }
         }
+        latest = CaptureTime(position: dropped + samples.count, seconds: time.seconds)
+        expected = time.position + new.count
         samples += new
-        latest = time
         if samples.count > Self.kept + sampleRate {
             let excess = samples.count - Self.kept
             samples.removeFirst(excess)
-            base += excess
+            dropped += excess
         }
     }
 
@@ -69,7 +78,7 @@ struct CallReference {
     private func sample(at position: Double) -> Float {
         let whole = position.rounded(.down)
         let t = Float(position - whole)
-        let i = Int(whole) - base
+        let i = Int(whole) - dropped
         func s(_ k: Int) -> Float { samples.indices.contains(i + k) ? samples[i + k] : 0 }
         let (a, b, c, d) = (s(-1), s(0), s(1), s(2))
         return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
