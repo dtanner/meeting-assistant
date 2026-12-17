@@ -1,15 +1,17 @@
 #!/bin/zsh
-# Sets the GitHub secrets that .github/workflows/release.yml needs. Run it yourself: it asks for passwords.
+# Sets the GitHub secrets that .github/workflows/release.yml needs, in the repo's release environment, which only
+# version tags can use. Run it yourself: it asks for passwords.
 #   release/setup-secrets.sh <developer-id.p12>
 # Prompts are hidden and nothing you type lands in shell history or on disk. Safe to run again.
 set -euo pipefail
-repo=dtanner/otto tap=dtanner/homebrew-tap
+repo=dtanner/otto tap=dtanner/homebrew-tap env=release
 p12=${1:-}
 [[ -f $p12 ]] || { echo "usage: ${0:t} <developer-id.p12>" >&2; exit 2; }
 gh auth status >/dev/null
+gh api --silent -X PUT repos/$repo/environments/$env
 
 ask() { read -rs "REPLY?$1: "; echo; [[ -n $REPLY ]] || { echo "empty; stopped" >&2; exit 1; } }
-put() { print -rn -- "$2" | gh secret set "$1" --repo $repo; }
+put() { print -rn -- "$2" | gh secret set "$1" --repo $repo --env $env; }
 
 # Everything is checked before anything is uploaded. /usr/bin/openssl reads the old ciphers Keychain Access exports with.
 while true; do
@@ -40,13 +42,22 @@ put APPLE_APP_SPECIFIC_PASSWORD "$app_password"
 
 # A deploy key can write to the tap and nothing else, and unlike a personal access token it doesn't expire.
 if gh repo deploy-key list --repo $tap --json title --jq '.[].title' | grep -qx "meeting-assistant releases" \
-    && gh secret list --repo $repo --json name --jq '.[].name' | grep -qx TAP_DEPLOY_KEY; then
+    && gh secret list --repo $repo --env $env --json name --jq '.[].name' | grep -qx TAP_DEPLOY_KEY; then
     echo "tap deploy key is already set up"
 else
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
+    # A key from before the environment can't be read back, so replace it.
+    for id in $(gh repo deploy-key list --repo $tap --json id,title --jq '.[] | select(.title == "meeting-assistant releases") | .id'); do
+        gh repo deploy-key delete "$id" --repo $tap
+    done
     ssh-keygen -q -t ed25519 -N '' -C "meeting-assistant releases" -f "$dir/key"
     gh repo deploy-key add "$dir/key.pub" --repo $tap --allow-write --title "meeting-assistant releases"
     put TAP_DEPLOY_KEY "$(<"$dir/key")"
 fi
-echo; gh secret list --repo $repo
+
+# Secrets set before the environment existed were readable by any workflow run, on any branch.
+for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD TAP_DEPLOY_KEY; do
+    if gh secret list --repo $repo --json name --jq '.[].name' | grep -qx $name; then gh secret delete $name --repo $repo; fi
+done
+echo; gh secret list --repo $repo --env $env

@@ -17,7 +17,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -25,7 +25,7 @@ jobs:
       - name: Install just and SwiftLint
         run: brew install just swiftlint
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: meetcap/.build
           key: swift-27.2-${{ hashFiles('meetcap/Package.resolved') }}-${{ github.sha }}
