@@ -9,3 +9,4 @@ Meetings/
 dist/
 *.truth
 __pycache__/
+.claude/worktrees/
