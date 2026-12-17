@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # prepare-release.yml starts it on the release PR, which its token opened without starting workflows.
-  workflow_dispatch:
 
 permissions:
   contents: read

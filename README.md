@@ -292,7 +292,19 @@ Plain `otto` is the installed release (`which otto` shows which copy that is). `
 A version tag makes GitHub Actions build, sign and notarize a DMG, publish the GitHub release and update the cask in [dtanner/homebrew-tap](https://github.com/dtanner/homebrew-tap). Only admins can push version tags. There are two ways to push one:
 
 - **From the Mac:** `just bump` (next patch) or `just bump 0.2.0`, from an up-to-date `main`. It runs `just check`, drafts release notes with Claude, asks before publishing, then pushes the version commit and tag.
-- **From GitHub, on a phone too:** run the "Prepare release" workflow from the Actions tab, with a version or empty for the next patch. It opens a `release/<version>` PR with the version set and GitHub's generated notes, the PRs merged since the last release, as the description, and starts CI on it. Label a PR `internal` to keep it out of the notes. Edit the notes in the description, then merge. "Tag release" waits for you to approve its `release-tag` deployment, then tags the merge with the description as the notes. To call it off, close the PR and delete the branch.
+- **From the GitHub website, on a phone too:** see below. It needs no Mac and no GitHub app.
+
+#### Releasing from the GitHub website
+
+1. Open [Prepare release](https://github.com/dtanner/otto/actions/workflows/prepare-release.yml), click **Run workflow**, leave the version empty for the next patch or type one like `0.9.0`, and click the green **Run workflow**. On a phone, if the button is missing, use Safari's "Request Desktop Website".
+2. Within a minute it opens a "Version X.Y.Z" PR, listed under [Pull requests](https://github.com/dtanner/otto/pulls). It changes only the version in `Info.plist`.
+3. On the PR, click **Approve workflows to run** to start CI. It waits for approval because a bot opened the PR.
+4. Edit the PR's description: it becomes the release notes. GitHub drafts it from the PRs merged since the last release. A PR labelled `internal` is left out.
+5. When CI passes, **Squash and merge**.
+6. Open [Tag release](https://github.com/dtanner/otto/actions/workflows/tag-release.yml), open the run the merge started, click **Review deployments**, tick `release-tag` and click **Approve and deploy**. It tags the merge with the description as the notes.
+7. The tag starts [Release](https://github.com/dtanner/otto/actions/workflows/release.yml), which takes 10 to 15 minutes. Then the release is on the [Releases](https://github.com/dtanner/otto/releases) page and `brew upgrade` finds it.
+
+To call it off before step 6, close the PR and delete its branch. A merged PR whose Tag release run you never approve releases nothing: the run expires after 30 days, and `main` is left with the new version in `Info.plist`, so the next release has to be a later version.
 
 If a release fails for a reason outside the code, use "Re-run failed jobs" on GitHub; otherwise fix it and release again.
 
