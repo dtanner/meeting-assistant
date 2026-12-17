@@ -19,7 +19,7 @@ while (( $# )); do
     esac
 done
 
-[[ -f $samples/conversation.wav ]] || "$root/scripts/render-conversation.sh"
+[[ -f $samples/conversation.wav ]] || "$root/scripts/render-conversation.py"
 slack_on_mic() { "$root/dist/Otto.app/Contents/MacOS/meetcap" processes | grep -i slack | grep -i record >/dev/null }
 if [[ -n $huddle ]]; then
     slack_on_mic || {
@@ -68,7 +68,7 @@ player=
 if [[ -n $huddle ]] && ! slack_on_mic; then dropped+=(end); fi
 sleep 4
 "$root/scripts/meetcap-app.sh" stop "$dir"
-python3 "$root/scripts/echo-score.py" "$dir/transcript.txt" "$samples/echo-script.txt" "$samples/conversation.txt" | tee "$dir/result.txt"
+python3 "$root/scripts/echo_score.py" "$dir/transcript.txt" "$samples/echo-script.txt" "$samples/conversation.txt" | tee "$dir/result.txt"
 if [[ -n $huddle ]]; then
     if (( $#dropped )); then
         echo "INVALID: Slack was not using the mic at: $dropped" | tee -a "$dir/result.txt"

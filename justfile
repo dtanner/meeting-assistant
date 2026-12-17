@@ -12,6 +12,7 @@ default:
 test:
     swift test --package-path meetcap
     python3 -m unittest discover -s otto/tests
+    python3 -m unittest discover -s meetcap/scripts
 
 # Run SwiftLint
 lint:
@@ -34,6 +35,10 @@ otto *args:
 # End the meeting started with `just run`, from another terminal
 stop:
     MEET_ROOT="{{dev_meetings}}" otto/otto stop
+
+# Play a fake call and compare the echo cancellers on this Mac's mic and speakers. `--voice`: read lines over it too
+echo-check *args: not-recording build
+    meetcap/scripts/echo-check.py {{args}}
 
 # Remove the build output. Meetings stay
 clean: not-recording

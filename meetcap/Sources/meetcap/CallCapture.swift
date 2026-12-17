@@ -193,7 +193,7 @@ private final class ActiveTap {
             }
             let resampler = try StreamResampler(inputRate: format.sampleRate, channel: nil, meter: meter, label: "call")
 
-            try check(AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, queue) { [unowned self] _, inputData, _, _, _ in
+            try check(AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, queue) { [unowned self] _, inputData, inputTime, _, _ in
                 // Taps deliver interleaved float. Were a sub-device added, its input streams would come first, so the
                 // tap's stream is taken as the last buffer.
                 let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
@@ -209,8 +209,7 @@ private final class ActiveTap {
                     $0.frames += Int(buffer.frameLength)
                     $0.peak = max($0.peak, peak)
                 }
-                let samples = resampler.convert(buffer)
-                if !samples.isEmpty { deliver(AudioFrame(samples: samples, arrival: Date())) }
+                if let frame = resampler.frame(buffer, hostTime: inputTime.pointee.mHostTime) { deliver(frame) }
             }, "create IO proc")
             try check(AudioDeviceStart(deviceID, procID), "start aggregate device")
         } catch {

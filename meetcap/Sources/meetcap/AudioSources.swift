@@ -7,6 +7,8 @@ import os
 struct AudioFrame: Sendable {
     let samples: [Float]
     let arrival: Date
+    /// Only on live audio straight from a device.
+    var time: CaptureTime?
 }
 
 let sampleRate = 16_000
@@ -173,10 +175,9 @@ final class MicCapture {
         resampler: StreamResampler, continuation: AsyncStream<AudioFrame>.Continuation,
         lastBuffer: OSAllocatedUnfairLock<Date>
     ) -> AVAudioNodeTapBlock {
-        { buffer, _ in
+        { buffer, when in
             lastBuffer.withLock { $0 = Date() }
-            let samples = resampler.convert(buffer)
-            if !samples.isEmpty { continuation.yield(AudioFrame(samples: samples, arrival: Date())) }
+            if let frame = resampler.frame(buffer, hostTime: when.hostTime) { continuation.yield(frame) }
         }
     }
 
@@ -198,6 +199,9 @@ final class StreamResampler: @unchecked Sendable {
     private let label: String
     private var peaks: [Float] = []
     private var meterFrames = 0
+    /// Frames taken in and samples given out so far.
+    private var framesIn = 0
+    private var samplesOut = 0
 
     init(inputRate: Double, channel: Int?, meter: Bool, label: String) throws {
         monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: 1, interleaved: false)!
@@ -212,7 +216,18 @@ final class StreamResampler: @unchecked Sendable {
         self.label = label
     }
 
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+    /// The buffer resampled, with the time of its first sample; nil when the converter gave nothing.
+    func frame(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) -> AudioFrame? {
+        // Output runs a little ahead of or behind the input at buffer edges.
+        let ahead = Double(samplesOut) / outFormat.sampleRate - Double(framesIn) / monoFormat.sampleRate
+        let time = CaptureTime(position: samplesOut, seconds: AVAudioTime.seconds(forHostTime: hostTime) + ahead)
+        let samples = convert(buffer)
+        framesIn += Int(buffer.frameLength)
+        samplesOut += samples.count
+        return samples.isEmpty ? nil : AudioFrame(samples: samples, arrival: Date(), time: time)
+    }
+
+    private func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let channels = Int(buffer.format.channelCount)
         guard let data = buffer.floatChannelData, channels > (channel ?? 0) else { return [] }
         let frames = Int(buffer.frameLength)

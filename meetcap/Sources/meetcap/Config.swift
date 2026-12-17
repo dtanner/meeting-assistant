@@ -38,7 +38,9 @@ struct Config: Codable, Equatable {
     /// The command that opens a terminal tab for a meeting started from the menu (used by `otto open`). `{script}` is
     /// the script to run in it, `{folder}` the meeting's folder, `{name}` its name.
     var terminal = ["open", "-a", "Terminal", "{script}"]
-    /// 1-based mic channel when echo cancellation is off.
+    /// What keeps the call on speakers out of the mic lines: `apple`, `webrtc` or `off`.
+    var echoCancellation = EchoCancellation.apple
+    /// 1-based mic channel, unless `echoCancellation` is `apple`.
     var micChannel = 1
 
     static let url: URL = {
@@ -79,6 +81,7 @@ struct Config: Codable, Equatable {
         codeDirs = try value(.codeDirs, d.codeDirs)
         folders = try value(.folders, d.folders)
         terminal = try value(.terminal, d.terminal)
+        echoCancellation = try value(.echoCancellation, d.echoCancellation)
         micChannel = try value(.micChannel, d.micChannel)
     }
 

@@ -40,3 +40,12 @@ import Testing
     #expect(try Config.load(from: file).aliases == ["Ted": ["Ted Naleid", "Teddy"]])
     #expect(Config().aliases.isEmpty)
 }
+
+@Test func readsEchoCancellation() throws {
+    func read(_ json: String) throws -> EchoCancellation {
+        try JSONDecoder().decode(Config.self, from: Data(json.utf8)).echoCancellation
+    }
+    #expect(try read("{}") == .apple)
+    #expect(try read(#"{"echoCancellation": "webrtc"}"#) == .webrtc)
+    #expect(throws: DecodingError.self) { try read(#"{"echoCancellation": "google"}"#) }
+}
