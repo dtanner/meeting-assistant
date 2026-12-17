@@ -1,4 +1,4 @@
-# voice | pause after (s) | text   — rendered by scripts/render-conversation.sh into conversation.wav
+# voice | pause after (s) | text   — rendered by scripts/render-conversation.py into conversation.wav
 Samantha|0.6|Okay, let's get started. The main thing today is the billing migration and whether we can ship it this sprint.
 Daniel|0.4|I looked at the backfill yesterday. It's about two days of work, mostly the reconciliation job.
 Samantha|0.8|Two days is fine. Do we need anything from the payments team?

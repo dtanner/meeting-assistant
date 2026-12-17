@@ -31,8 +31,7 @@ struct ListenOptions {
     var meter = false
     /// 1-based input channel of the mic (multichannel audio interfaces).
     var channel = 1
-    /// Apple voice processing on the mic: removes what the Mac plays (the call on speakers) from the mic signal.
-    var echoCancel = true
+    var echoCancellation = EchoCancellation.apple
     /// Stop the mic engine after this many seconds, to test its recovery.
     var testStopMicAfter: Double?
 }

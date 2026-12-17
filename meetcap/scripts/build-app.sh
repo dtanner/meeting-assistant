@@ -35,6 +35,20 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Support
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" "$menu/Contents/Info.plist"
 cp ../LICENSE Support/AppIcon.icns "$app/Contents/Resources/"
 
+# The licenses of everything compiled in, which the app has to carry.
+licenses="$app/Contents/Resources/licenses"
+for package in .build/checkouts/*(/); do
+    files=($package/(LICENSE|COPYING|NOTICE|ThirdPartyLicenses)*(N))
+    (( $#files )) || { echo "no license found in $package" >&2; exit 1; }
+    mkdir -p "$licenses/${package:t}"
+    cp -R $files "$licenses/${package:t}/"
+done
+upstream=Sources/CEchoCanceller/upstream
+grep -E '/(LICENSE|COPYING|PATENTS|AUTHORS)$' $upstream/MANIFEST | while read -r file; do
+    mkdir -p "$licenses/${file:h}"
+    cp "$upstream/$file" "$licenses/$file"
+done
+
 find_identity() {
     security find-identity -v -p codesigning | grep "\"$1" | grep -v REVOKED | head -1 | awk '{print $2}' || true
 }
