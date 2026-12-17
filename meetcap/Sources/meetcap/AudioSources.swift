@@ -18,12 +18,9 @@ let sampleRate = 16_000
 final class MicCapture {
     private var engine = AVAudioEngine()
     private var continuation: AsyncStream<AudioFrame>.Continuation?
-    private var options: (channel: Int, meter: Bool, echoCancel: Bool) = (1, false, true)
+    private var options: (channel: Int, meter: Bool) = (1, false)
     private var watchdog: Task<Void, Never>?
     private let lastBuffer = OSAllocatedUnfairLock(initialState: Date())
-    private var configObserver: NSObjectProtocol?
-    /// When the engine was last restarted in place, for the limit in `restartInPlace`.
-    private var inPlaceRestarts: [Date] = []
 
     /// Returns nil when access is granted, else the reason it is not.
     nonisolated static func requestPermission() async -> String? {
@@ -41,14 +38,11 @@ final class MicCapture {
     ///   - channel: 1-based input channel to transcribe. Multichannel interfaces put each input on its own
     ///     channel, and a generic downmix of them can come out silent, so one channel is picked explicitly.
     ///   - meter: print each channel's peak level once a second, to find the channel the mic is on.
-    ///   - echoCancel: Apple voice processing on the input, which removes what the Mac plays through its output
-    ///     (the call on speakers) from the mic signal. The processed voice is channel 1 of its output (which
-    ///     reports 31 channels with the Babyface input and output devices), so `channel` is ignored.
-    func start(channel: Int, meter: Bool, echoCancel: Bool) throws -> AsyncStream<AudioFrame> {
-        options = (channel, meter, echoCancel)
+    func start(channel: Int, meter: Bool) throws -> AsyncStream<AudioFrame> {
+        options = (channel, meter)
         let (stream, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
         self.continuation = continuation
-        try startEngine()
+        try startTap()
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -76,7 +70,7 @@ final class MicCapture {
         tearDown()
         engine = AVAudioEngine()
         do {
-            try startEngine()
+            try startTap()
             // Closes an utterance cut off by the gap.
             continuation?.yield(AudioFrame(samples: [Float](repeating: 0, count: 3 * sampleRate), arrival: Date()))
         } catch {
@@ -94,58 +88,15 @@ final class MicCapture {
     }
 
     private func tearDown() {
-        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-        configObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-    }
-
-    /// A new engine on the current devices, with voice processing when echo cancellation is on.
-    private func startEngine() throws {
-        if options.echoCancel {
-            let input = engine.inputNode
-            try input.setVoiceProcessingEnabled(true)
-            // Keep the call and other apps at full volume; by default voice processing turns them down.
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-        }
-        let engine = engine
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restartInPlace(engine) }
-        }
-        try startTap()
-    }
-
-    /// Voice processing finishes setting up after it starts: with the built-in mic and a Babyface Pro as output, the
-    /// input comes up as 15 or 17 channels and turns into 31 a few milliseconds later. AVAudioEngine reports that as a
-    /// configuration change and stops. Rebuilding the engine then rebuilds voice processing, which reconfigures the mic
-    /// and speakers and makes a running call app rebuild its audio; on a work laptop the new engine stopped the same way,
-    /// every 4.5 s for the whole meeting, and the call was choppy. Starting the same engine again keeps voice processing
-    /// and picks up the settled format. Past 5 in 30 s it is left to the watchdog, which builds a new engine.
-    private func restartInPlace(_ changed: AVAudioEngine) {
-        guard changed === engine, !engine.isRunning else { return }
-        let now = Date()
-        inPlaceRestarts = inPlaceRestarts.filter { now.timeIntervalSince($0) < 30 } + [now]
-        guard inPlaceRestarts.count <= 5 else {
-            if inPlaceRestarts.count == 6 { report("[mic: audio setup keeps changing; leaving it to the watchdog]") }
-            return
-        }
-        report("[mic: audio setup changed; restarting the same engine]")
-        engine.inputNode.removeTap(onBus: 0)
-        do {
-            try startTap()
-        } catch {
-            report("[mic: restart failed: \(error); the watchdog will try a new engine]")
-        }
     }
 
     /// Installs the tap for the input's current format and starts the engine.
     private func startTap() throws {
         guard let continuation else { return }
-        let (_, meter, echoCancel) = options
+        let (channel, meter) = options
         let input = engine.inputNode
-        let channel = echoCancel ? 1 : options.channel
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
             throw MeetcapError("no microphone input available")
@@ -154,8 +105,7 @@ final class MicCapture {
             throw MeetcapError("--channel \(channel) is out of range: the input has \(inFormat.channelCount) channels")
         }
         let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown device"
-        report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)"
-            + (echoCancel ? ", echo cancellation on]" : "]"))
+        report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)]")
 
         let resampler = try StreamResampler(inputRate: inFormat.sampleRate, channel: channel - 1, meter: meter, label: "mic")
 

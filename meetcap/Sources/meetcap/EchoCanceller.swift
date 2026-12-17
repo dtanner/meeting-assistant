@@ -3,15 +3,6 @@
 import CEchoCanceller
 import Foundation
 
-/// How the call playing on speakers is kept out of the mic lines.
-enum EchoCancellation: String, Codable, CaseIterable {
-    /// Voice processing in macOS.
-    case apple
-    /// WebRTC's canceller on the plain mic signal.
-    case webrtc
-    case off
-}
-
 /// Where a frame's first sample is in its stream, and when the hardware captured or played it, on the Mac's host clock.
 struct CaptureTime: Sendable {
     let position: Int
@@ -87,9 +78,9 @@ struct CallReference {
 
 /// WebRTC's canceller between the mic and its listener.
 actor EchoCanceller {
-    /// The canceller needs the call before its echo. The mic's and the tap's times are each a few milliseconds off, so
-    /// the call is read this much ahead.
-    static let lead = 0.05
+    /// The canceller needs the call before its echo. The mic's and the tap's times can be off by tens of milliseconds
+    /// (an audio interface measured 22 ms the wrong way round), so the call is read this much ahead.
+    static let lead = 0.1
     /// How long a mic frame waits for the call audio of the same moment.
     private static let maxWait = 0.3
 

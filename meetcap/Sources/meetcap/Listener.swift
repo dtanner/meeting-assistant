@@ -31,7 +31,8 @@ struct ListenOptions {
     var meter = false
     /// 1-based input channel of the mic (multichannel audio interfaces).
     var channel = 1
-    var echoCancellation = EchoCancellation.apple
+    /// Remove the call playing on speakers from the mic.
+    var echoCancel = true
     /// Stop the mic engine after this many seconds, to test its recovery.
     var testStopMicAfter: Double?
 }

@@ -36,7 +36,7 @@ otto *args:
 stop:
     MEET_ROOT="{{dev_meetings}}" otto/otto stop
 
-# Play a fake call and compare the echo cancellers on this Mac's mic and speakers. `--voice`: read lines over it too
+# Play a fake call and check echo cancellation on this Mac's mic and speakers. `--voice`: read lines over it too
 echo-check *args: not-recording build
     meetcap/scripts/echo-check.py {{args}}
 
