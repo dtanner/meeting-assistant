@@ -7,6 +7,7 @@ set -euo pipefail
 repo=dtanner/otto tap=dtanner/homebrew-tap env=release
 p12=${1:-}
 [[ -f $p12 ]] || { echo "usage: ${0:t} <developer-id.p12>" >&2; exit 2; }
+[[ -t 0 ]] || { echo "run it in a terminal: it asks for passwords" >&2; exit 2; }
 gh auth status >/dev/null
 gh api --silent -X PUT repos/$repo/environments/$env
 
@@ -41,8 +42,10 @@ put APPLE_TEAM_ID "$team"
 put APPLE_APP_SPECIFIC_PASSWORD "$app_password"
 
 # A deploy key can write to the tap and nothing else, and unlike a personal access token it doesn't expire.
-if gh repo deploy-key list --repo $tap --json title --jq '.[].title' | grep -qx "meeting-assistant releases" \
-    && gh secret list --repo $repo --env $env --json name --jq '.[].name' | grep -qx TAP_DEPLOY_KEY; then
+# Lists are read whole: grep -q would stop reading early, and under pipefail gh's broken pipe reads as no match.
+tap_keys=(${(f)"$(gh repo deploy-key list --repo $tap --json title --jq '.[].title')"})
+env_secrets=(${(f)"$(gh secret list --repo $repo --env $env --json name --jq '.[].name')"})
+if (( ${tap_keys[(Ie)meeting-assistant releases]} )) && (( ${env_secrets[(Ie)TAP_DEPLOY_KEY]} )); then
     echo "tap deploy key is already set up"
 else
     dir=$(mktemp -d)
@@ -57,7 +60,8 @@ else
 fi
 
 # Secrets set before the environment existed were readable by any workflow run, on any branch.
+repo_secrets=(${(f)"$(gh secret list --repo $repo --json name --jq '.[].name')"})
 for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD TAP_DEPLOY_KEY; do
-    if gh secret list --repo $repo --json name --jq '.[].name' | grep -qx $name; then gh secret delete $name --repo $repo; fi
+    if (( ${repo_secrets[(Ie)$name]} )); then gh secret delete $name --repo $repo; fi
 done
 echo; gh secret list --repo $repo --env $env
