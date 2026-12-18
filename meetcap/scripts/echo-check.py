@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ABOUTME: Compares the echo cancellers on this Mac's mic and speakers by playing a fake call and counting what leaks.
+# ABOUTME: Checks echo cancellation on this Mac's mic and speakers by playing a fake call and counting what leaks.
 # ABOUTME: Prints device names and numbers only, so the result can be pasted into an issue or a PR.
 import argparse
 import json
@@ -16,7 +16,8 @@ from echo_score import leaks, matched, source, split, words
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "samples"
 APP = ROOT / "scripts/meetcap-app.sh"
-MODES = {"off": "no cancellation", "apple": "Apple", "webrtc": "WebRTC"}
+MODES = {"off": "no cancellation", "on": "cancellation"}
+REPORT = "Please open an issue at https://github.com/dtanner/otto/issues with this output."
 # Without --voice the call stops after this many turns, about half of it.
 SHORT_TURNS = 5
 SPEAKER = "Mic"
@@ -55,7 +56,7 @@ def start(folder, mode):
     """Starts the capture. On Ctrl-C the script stops the app it launched, so wait for it instead of killing it."""
     child = subprocess.Popen(
         [APP, "start", folder, "--call-apps", "afplay", "--keep-bleed", "--no-triggers", "--no-names", "--no-diarize",
-         "--meter", "--speaker", SPEAKER, "--echo-cancel", mode], stdout=subprocess.DEVNULL)
+         "--meter", "--speaker", SPEAKER, *(["--no-echo-cancel"] if mode == "off" else [])], stdout=subprocess.DEVNULL)
     interrupted = False
     while True:
         try:
@@ -70,7 +71,7 @@ def start(folder, mode):
 
 
 def run(mode, folder, seconds, prompts):
-    """Records the fake call with one canceller. Returns the transcript and the log before and during the call."""
+    """Records the fake call with or without cancellation. Returns the transcript and the log before and during the call."""
     log = folder / "meetcap.log"
     try:
         start(folder, mode)
@@ -96,49 +97,32 @@ def score(transcript, conversation, script):
 
 
 def verdict(results):
-    """What the numbers say, from {mode: score}."""
+    """What the numbers say, from {"off": score, "on": score}."""
     if min(r["tapped"] for r in results.values()) < 80:
         return ("Otto did not hear the call itself, so this check says nothing about echo. Allow Otto in System Settings > "
                 "Privacy & Security > Screen & System Audio Recording, and try again.")
-    off = results["off"]
+    off, on = results["off"], results["on"]
     if off["level"] is None or off["level"] < DEAD_MIC or (off["leaked"] <= 2 and off["voice"] is not None and off["voice"] < 20):
         return ("Otto heard nothing from the mic, so this check says nothing about echo. Check the input device in System "
                 "Settings > Sound, and `micChannel` in the config file if the mic is on another input of an audio interface.")
     if off["leaked"] <= 2:
         return "The mic does not pick up the call here, so there is nothing to cancel. Turn the speakers up if that is a surprise."
-    cancellers = {mode: r for mode, r in results.items() if mode != "off"}
-    # One that lets nothing at all through may keep the user out too; only their words can tell.
-    silent = [mode for mode, r in cancellers.items() if (r["level"] is None or r["level"] < DEAD_MIC) and r["voice"] is None]
-    if silent:
-        names = " and ".join(MODES[mode] for mode in silent)
-        return f"The mic was completely silent with {names}, so your own voice may be lost too. Run this with --voice to find out."
-    if min(r["leaked"] for r in cancellers.values()) > 10:
-        return "Neither canceller keeps the call out of the mic lines on this setup."
+    if on["leaked"] > 10:
+        return f"Echo cancellation does not work on this setup: {on['leaked']}% of the call is still in the mic lines. {REPORT}"
+    if on["voice"] is None:
+        return "Echo cancellation keeps the call out of the mic lines. This did not test your own voice over the call; --voice does."
     # Losing the user's words is as bad as keeping the call's.
-    cost = {mode: r["leaked"] + (100 - r["voice"] if r["voice"] is not None else 0) for mode, r in cancellers.items()}
-    # Worth using: keeps the call out, loses few words that were there without it, and is not far behind the other one.
-    least = max(1, (off["voice"] or 0) - 20)
-    usable = [mode for mode, r in cancellers.items() if r["leaked"] <= 10 and (r["voice"] is None or r["voice"] >= least)
-              and cost[mode] <= min(cost.values()) + 20]
-    if not usable:
-        return "Neither canceller works well on this setup: each one leaves the call in the mic lines or loses too many of your words."
-    best = min(usable, key=cost.get)
-    if max(cost.values()) - min(cost.values()) <= 5 and max(r["leaked"] for r in cancellers.values()) <= 10:
-        text = "Both cancellers do about equally well on this setup."
-    else:
-        text = f"{MODES[best]}'s canceller does better on this setup."
-        if best == "webrtc":
-            text += ' To use it, put "echoCancellation": "webrtc" in ~/.config/otto/config.json.'
-    voice = cancellers[best]["voice"]
-    if voice is None:
-        text += " This did not test your own voice over the call; --voice does."
-    elif voice < 80:
-        text += f" It kept only {voice}% of your words while the call was talking; quieter speakers or a closer mic help."
+    if on["voice"] < max(1, off["voice"] - 20):
+        return (f"Echo cancellation keeps the call out of the mic lines, but also loses your voice: it kept {on['voice']}% of "
+                f"your words, against {off['voice']}% without it. {REPORT}")
+    text = "Echo cancellation works on this setup."
+    if on["voice"] < 80:
+        text += f" It kept only {on['voice']}% of your words while the call was talking; quieter speakers or a closer mic help."
     return text
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compare the echo cancellers on this Mac's current mic and speakers.")
+    parser = argparse.ArgumentParser(description="Check echo cancellation on this Mac's current mic and speakers.")
     parser.add_argument("--voice", action="store_true", help="also prompt you to read five lines over each call")
     args = parser.parse_args()
     if subprocess.run(["pgrep", "-f", "MacOS/meetcap listen"], stdout=subprocess.DEVNULL).returncode == 0:
@@ -157,7 +141,7 @@ def main():
     conversation = words(" ".join(turns))
     script = words(" ".join(text for _, text in prompts))
 
-    print(f"Plays a fake call through {output_device()} {len(MODES)} times, at the current volume.")
+    print(f"Plays a fake call through {output_device()} twice, at the current volume.")
     print("Read each line aloud when it appears." if args.voice else "Please keep quiet until it is done.", flush=True)
     folder = Path(tempfile.mkdtemp(prefix="otto-echo-check-"))
     results, levels, delay, mic = {}, {}, None, "unknown"

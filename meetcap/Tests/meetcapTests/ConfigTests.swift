@@ -41,11 +41,8 @@ import Testing
     #expect(Config().aliases.isEmpty)
 }
 
-@Test func readsEchoCancellation() throws {
-    func read(_ json: String) throws -> EchoCancellation {
-        try JSONDecoder().decode(Config.self, from: Data(json.utf8)).echoCancellation
-    }
-    #expect(try read("{}") == .apple)
-    #expect(try read(#"{"echoCancellation": "webrtc"}"#) == .webrtc)
-    #expect(throws: DecodingError.self) { try read(#"{"echoCancellation": "google"}"#) }
+/// Settings files from version 0.8.2 may still name a canceller.
+@Test func ignoresARemovedKey() throws {
+    let config = try JSONDecoder().decode(Config.self, from: Data(#"{"echoCancellation": "webrtc", "micChannel": 2}"#.utf8))
+    #expect(config.micChannel == 2)
 }

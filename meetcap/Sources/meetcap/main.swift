@@ -10,14 +10,13 @@ let usage = """
       meetcap huddle [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
       meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker <name>] [--call-speaker Call]
-                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--echo-cancel apple|webrtc|off] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--config <path>] [--verbose]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--config <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
     takes bundle IDs, which also match their helper processes, or executable names) and appends one
     "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. --input plays a file at real-time
-    pace through one pipeline labeled --speaker instead. --echo-cancel picks what removes the call playing on
-    speakers from the mic: apple (voice processing in macOS, the default; --channel does not apply), webrtc (WebRTC's
-    canceller, fed the call audio; needs both sources) or off, which --no-echo-cancel also means. As a backstop, a mic line whose words mostly match call speech from the same moment is dropped, unless --keep-bleed.
+    pace through one pipeline labeled --speaker instead. With both sources, WebRTC's echo canceller removes the
+    call playing on speakers from the mic, unless --no-echo-cancel. As a backstop, a mic line whose words mostly match call speech from the same moment is dropped, unless --keep-bleed.
     Call audio is diarized (Sortformer) into "Speaker 1".."Speaker 4" lines, labeled --call-speaker when no speaker
     is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
@@ -32,7 +31,7 @@ let usage = """
     With triggers on, the app also shows a notification with an End button when the call ended, after a quiet spell and
     in a long meeting. It never ends a meeting unasked.
 
-    Defaults for the hotkey, wake phrases, notes interval, reminders, call apps, echo cancellation and mic channel come from
+    Defaults for the hotkey, wake phrases, notes interval, reminders, call apps and mic channel come from
     ~/.config/otto/config.json or the --config file; config prints the settings in effect.
 
     huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
@@ -128,7 +127,8 @@ func listen(
     }
 
     var pipelines: [Pipeline] = []
-    let canceller = options.echoCancellation == .webrtc && input == nil ? try EchoCanceller() : nil
+    // The canceller compares the mic with the call, so it needs both.
+    let canceller = options.echoCancel && input == nil && sources == ["mic", "call"] ? try EchoCanceller() : nil
     let callCapture = CallCapture(apps: callApps, meter: options.meter)
     var callFrames: AsyncStream<AudioFrame>?
     if let input {
@@ -147,11 +147,10 @@ func listen(
             // A call may be playing already, and the canceller has to hear it from the mic's first sample on, not only
             // once the models of the call pipeline are loaded.
             if let canceller { callFrames = canceller.hearing(callCapture.start()) }
-            var frames = try capture.start(
-                channel: options.channel, meter: options.meter, echoCancel: options.echoCancellation == .apple)
+            var frames = try capture.start(channel: options.channel, meter: options.meter)
             if let canceller {
                 frames = canceller.cleaning(frames)
-                report("[echo: WebRTC's canceller on]")
+                report("[echo: cancellation on]")
             }
             if let seconds = options.testStopMicAfter {
                 Task {
@@ -305,12 +304,8 @@ func run(_ command: String, _ args: [String]) async throws {
         // For testing the mic watchdog; not in the usage text.
         options.testStopMicAfter = option("--test-stop-mic", in: args).flatMap(Double.init)
         options.meter = args.contains("--meter")
-        options.echoCancellation = config.echoCancellation
-        if args.contains("--no-echo-cancel") { options.echoCancellation = .off }
-        if let name = option("--echo-cancel", in: args) {
-            guard let value = EchoCancellation(rawValue: name) else { fail("unknown --echo-cancel '\(name)'\n\(usage)") }
-            options.echoCancellation = value
-        }
+        if args.contains("--echo-cancel") { fail("error: --echo-cancel is gone; echo cancellation is on unless --no-echo-cancel") }
+        options.echoCancel = !args.contains("--no-echo-cancel")
         if let channel = option("--channel", in: args) {
             guard let value = Int(channel), value >= 1 else { fail("bad --channel '\(channel)'") }
             options.channel = value
@@ -320,13 +315,6 @@ func run(_ command: String, _ args: [String]) async throws {
         let pidFile = option("--pid-file", in: args).map { URL(fileURLWithPath: $0) }
         let sources = Set((option("--sources", in: args) ?? "mic,call").split(separator: ",").map(String.init))
         guard !sources.isEmpty, sources.isSubset(of: ["mic", "call"]) else { fail("bad --sources; use mic, call or mic,call") }
-        if options.echoCancellation == .webrtc, input == nil, !sources.contains("call") {
-            guard !args.contains("--echo-cancel") else {
-                fail("error: --echo-cancel webrtc needs the call audio; use --sources mic,call")
-            }
-            // From the settings: Apple's needs no captured call, but hears only the first channel.
-            options.echoCancellation = options.channel == 1 ? .apple : .off
-        }
         let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? config.callApps
         let triggers = input == nil ? sources.contains("mic") && !args.contains("--no-triggers") : args.contains("--triggers")
         try await listen(

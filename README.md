@@ -49,8 +49,6 @@ Otto was called Meeting Assistant, with a `meet` command, until version 0.6.0. `
 
 ### Start
 
-Start Otto before you join the call: starting it during a call can leave the call's audio choppy until you rejoin (see [Call audio](#call-audio)).
-
 ```
 otto start "backfill plan"
 ```
@@ -203,8 +201,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `codeDirs` | `["~/code"]` | Folders Claude may read without asking. A `CLAUDE.md` directly in one of them is loaded at the start |
 | `folders` | `[]` | [Saved folders](#saved-folders) in the Start Meeting menu |
 | `terminal` | `["open", "-a", "Terminal", "{script}"]` | How the menu [opens a terminal](#another-terminal) |
-| `echoCancellation` | `"apple"` | What keeps a call on speakers out of your lines: `"apple"`, `"webrtc"` (experimental) or `"off"`. See [Call audio](#call-audio) |
-| `micChannel` | `1` | Not with `"apple"` echo cancellation |
+| `micChannel` | `1` | The input your mic is on, for an audio interface with several |
 
 ## Troubleshooting
 
@@ -213,8 +210,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **"macOS does not let Otto record into a cloud-synced folder".** Dropbox, Google Drive, OneDrive and iCloud Drive folders are protected, and macOS refuses before Otto can ask for access. Set [`meetingsDir`](#settings) to a folder outside them
 - **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
 - **None of your own lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
-- **Your lines repeat what others said.** Echo cancellation does not work with this mic and speakers. Try `"echoCancellation": "webrtc"` in the [settings](#settings); from a checkout, `just echo-check` compares the two
-- **The call's audio is choppy.** Otto was started while the call was running. Leave the call and rejoin; next time, start Otto first
+- **Your lines repeat what others said.** Echo cancellation is not working with this mic and speakers. From a checkout, `just echo-check` measures it; please open an issue with its output
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
@@ -238,15 +234,9 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 
-You don't need headphones. Echo cancellation removes the call from the mic signal before transcription, and keeps your voice when you talk over it. `echoCancellation` in the settings, or `--echo-cancel` for one meeting (`otto start "purpose" -- --echo-cancel webrtc`), picks how:
-
-- `apple`, the default: voice processing in macOS. It removes whatever the Mac plays
-- `webrtc`, experimental: the canceller from WebRTC, inside Otto, which compares the mic with the tapped call audio. It removes only the call, and needs the system audio permission. A recording of the mic alone uses Apple's instead, or none if `micChannel` is not 1. Try it where Apple's fails: with a USB mic and a TV soundbar, Apple's removed almost nothing
-- `off`
+You don't need headphones. Echo cancellation removes the call from the mic signal before transcription, and keeps your voice when you talk over it. It is the canceller from [WebRTC](https://webrtc.org), inside Otto, and compares the mic with the tapped call audio. So it removes only the call, not other sound the Mac plays, and a recording of the mic alone (`--sources mic`) has none. `--no-echo-cancel` turns it off.
 
 As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
-
-Apple's canceller has two costs. It reconfigures the mic and speakers when it starts, and a call that is already running sometimes stays choppy afterwards, both ways, until you leave and rejoin; that is why Otto should start first. And while Otto runs, macOS plays other apps about 8 dB quieter, the least ducking Apple's echo cancellation allows.
 
 ### Events
 
@@ -293,7 +283,7 @@ Plain `otto` is the installed release (`which otto` shows which copy that is). `
 
 - Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run`, `just stop` and `just otto` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch
-- To compare the echo cancellers on your mic and speakers, run `just echo-check` in a quiet room. It plays a fake call three times, for about 2 minutes in all, and shows how much of it ends up in your lines. With `--voice` it also asks you to read five lines over each call, about 4 minutes. The result holds only device names and numbers. Start with the mic, output and volume you use for calls
+- To check echo cancellation on your mic and speakers, run `just echo-check` in a quiet room. It plays a fake call twice, for about a minute and a half in all, and shows how much of it ends up in your lines with and without cancellation. With `--voice` it also asks you to read five lines over each call, about 2 and a half minutes. The result holds only device names and numbers. Start with the mic, output and volume you use for calls
 - To test the transcription alone, without a microphone or Claude: `swift run --package-path meetcap meetcap listen --input <audio file> --out /tmp/transcript.txt`
 
 ### Releasing

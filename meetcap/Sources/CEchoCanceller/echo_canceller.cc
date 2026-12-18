@@ -22,6 +22,9 @@ webrtc::EchoCanceller3Config Config() {
   config.filter.refined_initial.length_blocks = kBlocks;
   config.filter.coarse.length_blocks = kBlocks;
   config.filter.coarse_initial.length_blocks = kBlocks;
+  // Each filter searches 96 ms further for the echo; the default 5 stop near 0.5 s, which a TV or a Bluetooth speaker
+  // can exceed once the lead of the call is added.
+  config.delay.num_filters = 10;
   return config;
 }
 }  // namespace
