@@ -95,14 +95,16 @@ final class MicCapture {
     /// Installs the tap for the input's current format and starts the engine.
     private func startTap() throws {
         guard let continuation else { return }
-        let (channel, meter) = options
+        var (channel, meter) = options
         let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
             throw MeetcapError("no microphone input available")
         }
-        guard (1...Int(inFormat.channelCount)).contains(channel) else {
-            throw MeetcapError("--channel \(channel) is out of range: the input has \(inFormat.channelCount) channels")
+        // The channel is set for an audio interface; without it the Mac's own mic has fewer.
+        if channel > Int(inFormat.channelCount) {
+            report("[mic: no channel \(channel) (micChannel or --channel): the input has \(inFormat.channelCount); using channel 1]")
+            channel = 1
         }
         let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown device"
         report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)]")

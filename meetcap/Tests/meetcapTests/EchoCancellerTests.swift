@@ -66,7 +66,7 @@ private func cancel(call: [Float], mic: [Float]) async throws -> (out: [Float], 
     return (out, await canceller.delay)
 }
 
-@Test(arguments: [0.005, 0.15, 0.35])
+@Test(arguments: [0.005, 0.15, 0.35, 0.45, 0.6, 0.8])
 func removesTheCallAtAnyDelay(delay: Double) async throws {
     let (call, mic) = await aside {
         let call = speech(seconds: 12, seed: 1)

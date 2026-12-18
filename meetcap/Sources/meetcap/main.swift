@@ -304,6 +304,7 @@ func run(_ command: String, _ args: [String]) async throws {
         // For testing the mic watchdog; not in the usage text.
         options.testStopMicAfter = option("--test-stop-mic", in: args).flatMap(Double.init)
         options.meter = args.contains("--meter")
+        if args.contains("--echo-cancel") { fail("error: --echo-cancel is gone; echo cancellation is on unless --no-echo-cancel") }
         options.echoCancel = !args.contains("--no-echo-cancel")
         if let channel = option("--channel", in: args) {
             guard let value = Int(channel), value >= 1 else { fail("bad --channel '\(channel)'") }
