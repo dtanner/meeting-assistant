@@ -101,10 +101,15 @@ final class MicCapture {
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
             throw MeetcapError("no microphone input available")
         }
-        // The channel is set for an audio interface; without it the Mac's own mic has fewer.
-        if channel > Int(inFormat.channelCount) {
-            report("[mic: no channel \(channel) (micChannel or --channel): the input has \(inFormat.channelCount); using channel 1]")
+        // The channel is set for an audio interface. A mic with one channel leaves no choice; with more, a guess could
+        // record an input nothing is plugged into.
+        if channel > 1, inFormat.channelCount == 1 {
+            report("[mic: no channel \(channel) (micChannel or --channel): the input has 1; using it]")
             channel = 1
+        }
+        guard channel <= Int(inFormat.channelCount) else {
+            throw MeetcapError(
+                "mic channel \(channel) (micChannel or --channel) is out of range: the input has \(inFormat.channelCount) channels")
         }
         let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown device"
         report("[mic: \(device), \(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, using channel \(channel)]")
